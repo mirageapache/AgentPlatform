@@ -1,6 +1,16 @@
-# Agent 平台｜系統規劃書 v0.2
+# Agent 平台｜系統規劃書 v0.3
 
 > 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)。
+
+**v0.3 主要變更**
+
+- sandbox 每次執行只看得到目標 Workspace，並以獨立網路與 db、redis 隔開（ADR 0001 補充）。
+- Workspace 檔案與上傳檔的預覽加上防護，避免 agent 產出的 HTML / SVG 在前端網域執行。
+- Run 加入 heartbeat 與失聯回收；Step 狀態以條件式更新推進，保證同一個工具呼叫不會執行兩次。
+- 明定關鍵字檢索的查詢詞抽取方式（英文詞 + 中文 bigram）。
+- 補齊各服務的 volume 掛載；folder 類型的 Knowledge Source 需掛載進 worker。
+- 附件處理改用獨立的 `attachments` 佇列與 worker，推論閘門優先序高於 Cowork Run 與知識庫同步。
+- 上傳附件時必須指定對話；附件在送出訊息後才複製到 Workspace；定期清理未送出的附件。
 
 **v0.2 主要變更**
 
@@ -50,37 +60,59 @@ flowchart LR
     subgraph docker["Docker"]
         api["FastAPI api"]
         redis[("Redis<br/>(佇列 / 事件 Streams / 推論閘門)")]
-        worker["Celery worker<br/>(Run / ingest)"]
+        workers["Celery workers<br/>(runs / attachments / ingest)"]
+        beat["Celery beat<br/>(失聯回收 / 定期清理)"]
         pg[("PostgreSQL + pgvector")]
-        sandbox["sandbox<br/>(internal 網路，無對外連線)"]
+        sandbox["sandbox<br/>(sandbox 網路，無對外連線)"]
         ws[/"workspace/<br/>(各 Workspace 子資料夾)"/]
+        data[/"data/<br/>(uploads / kb)"/]
     end
 
     subgraph host["macOS host"]
         ollama["Ollama"]
         stt["whisper-server (STT)"]
+        src[/"本機筆記資料夾<br/>(folder 類型 Source)"/]
     end
 
     spa -- "HTTP / SSE" --> api
-    api -- "排入 Run / ingest" --> redis
-    redis --> worker
-    worker -- "發布 Run 事件" --> redis
+    api -- "排入 Run / 附件處理 / 同步" --> redis
+    beat -- "排入定期工作" --> redis
+    redis --> workers
+    workers -- "發布 Run 事件" --> redis
     redis -- "訂閱 Run 事件" --> api
-    worker -- "HTTP（推論 / embedding）" --> ollama
+    workers -- "HTTP（推論 / embedding）" --> ollama
     api -- "HTTP（模型清單）" --> ollama
     api -- "HTTP" --> stt
     api --> pg
-    worker --> pg
-    worker -- "HTTP（執行程式）" --> sandbox
-    worker -. "掛載" .- ws
-    sandbox -. "掛載" .- ws
+    workers --> pg
+    workers -- "HTTP（執行程式）" --> sandbox
+    api -. "掛載（唯讀）" .- ws
+    workers -. "掛載" .- ws
+    sandbox -. "掛載（每次執行只開放一個 Workspace）" .- ws
+    api -. "掛載" .- data
+    workers -. "掛載" .- data
+    workers -. "掛載（唯讀）" .- src
 ```
 
 容器內以 `OLLAMA_BASE_URL=http://host.docker.internal:11434` 連到本機 Ollama，以 `STT_BASE_URL=http://host.docker.internal:<port>` 連到本機 whisper-server。
 
-- **api**：處理 HTTP 請求、寫入 DB、排入工作、把 Run 事件轉成 SSE。除了查詢模型清單外，不直接呼叫 Ollama。
-- **worker**：執行所有 Run（含一般聊天）與知識庫 ingest。Celery 分成 `runs`、`ingest` 兩個佇列，避免大量 ingest 卡住對話。
-- **sandbox**：只接在 `internal: true` 的網路，只掛載 workspace，以 HTTP 接收要執行的程式碼（ADR 0001）。
+- **api**：處理 HTTP 請求、寫入 DB、排入工作、把 Run 事件轉成 SSE、提供 Workspace 檔案與上傳檔的預覽和下載。除了查詢模型清單外，不直接呼叫 Ollama。
+- **worker**：執行所有 Run（含一般聊天）、附件處理與知識庫 ingest。Celery 分成 `runs`、`attachments`、`ingest` 三個佇列，各由獨立的 worker 服務消費（同一映像），任一種工作大量湧入都不會佔滿其他工作的 worker。
+- **beat**：Celery beat，定期排入失聯 Run 回收、未送出附件清理等工作。
+- **sandbox**：只接在 `sandbox` 網路，以 HTTP 接收要執行的程式碼；每次執行只看得到目標 Workspace（ADR 0001，見 F3「sandbox 隔離」）。
+
+**掛載**
+
+| 服務 | 掛載 | 用途 |
+|---|---|---|
+| api | `data/`（讀寫） | 寫入上傳檔、讀取解析結果 |
+| api | `workspace/`（唯讀） | 檔案樹、預覽與下載 |
+| 各 worker | `data/`（讀寫） | 解析附件、寫入解析後的 Markdown、知識庫 git 副本 |
+| 各 worker | `workspace/`（讀寫） | L0 / L1 工具、把附件複製到 `uploads/` |
+| 各 worker | folder 類型 Source（唯讀） | 讀取本機筆記資料夾 |
+| sandbox | `workspace/` | 每次執行只開放目標 Workspace |
+
+**網路**：`backend` 網路有 db、redis、api、各 worker 與 beat；`sandbox` 網路（`internal: true`）只有 `worker`（`runs`）與 sandbox。sandbox 中執行的程式碼因此連不到 db、redis 與 api。
 
 ## 4. 功能分析與可行性
 
@@ -97,11 +129,13 @@ PDF、Word、Excel 需先轉成文字才能交給 LLM。解析器使用現成套
 
 - **統一介面**：`services/parsers/` 對外只提供 `parse(file) -> Markdown`，內部依 MIME 類型分派。v1 一律先用 MarkItDown（MIT 授權，PDF / DOCX / XLSX / PPTX 皆可轉 Markdown），品質不足的格式再單獨替換（PDF 可換 `pymupdf4llm` 或 Docling），呼叫端不需修改。
 - **統一輸出 Markdown**：LLM 對 Markdown 理解良好，且可直接沿用 F2 依標題切塊的管線。
-- **背景執行**：上傳後由 Celery worker（`ingest` 佇列）解析，`attachments.parse_status` 記錄 pending / done / failed / unsupported，前端顯示解析中狀態。
+- **歸屬於對話**：上傳時必須指定 `conversation_id`（新對話在加入第一個附件時就先建立）。附件片段的檢索範圍以 `attachments.conversation_id` 限定。
+- **背景執行**：上傳後由 Celery worker（`attachments` 佇列）解析，`attachments.parse_status` 記錄 pending / done / failed / unsupported，前端顯示解析中狀態。附件處理不與知識庫同步共用佇列，推論閘門的優先序也高於知識庫同步，因為文件解析完成前使用者無法送出訊息。
+- **清理**：上傳後 24 小時（初值）仍未隨訊息送出的附件，由 beat 定期刪除檔案與附件片段；沒有任何訊息的對話一併刪除，也不顯示在側邊欄。
 - **長度控制**：解析後計算 token 數。
   - 低於門檻（初值 4k tokens，依 `num_ctx` 調整）：全文放入 prompt。
   - 超過門檻：切塊、向量化後存為**附件片段**（`attachment_excerpts`），對話時只檢索本對話附件中的相關片段。附件片段只屬於該對話，不屬於知識庫；切塊與檢索程式碼與 F2 共用。
-- **Workspace 對話的上傳**：在綁定 Workspace 的對話中上傳的檔案，除了照常解析供 prompt 使用，也會複製一份到該 Workspace 的 `uploads/` 下，讓工具（例如 L2 的 pandas）可以直接讀取。
+- **Workspace 對話的上傳**：在綁定 Workspace 的對話中上傳的檔案，除了照常解析供 prompt 使用，也會在訊息送出後、Run 開始時由 worker 複製一份到該 Workspace 的 `uploads/` 下（檔名重複時加上序號），讓工具（例如 L2 的 pandas）可以直接讀取。此時 Workspace 已因訊息送出而鎖定，不會複製到錯誤的位置。這些檔案是使用者上傳的，不記為 Artifact。
 - **Excel**：小表轉 Markdown 表格；大表只提供欄位名稱與前 N 列預覽。小模型讀大表、做計算都不可靠，實際分析交由綁定 Workspace 的對話以 L2 pandas 執行。
 - **v1 不支援**：
   - 掃描檔 PDF：沒有文字層，需 OCR 或交給 vision 模型逐頁辨識，速度慢。解析結果為空時回報不支援。
@@ -152,15 +186,21 @@ sequenceDiagram
 
 管線：
 
-1. **取得來源**：`git clone / pull` 到本機資料夾（唯讀）。每個 Source 有自己的排除清單（存於 `kb_sources.config`），DevNote 預設排除 `README.md`、`CLAUDE.md`、`.obsidian/`。
+1. **取得來源**：git 類型 `git clone / pull` 到 `data/kb/`；folder 類型必須在 `docker-compose.yml` 中以唯讀方式掛載進 worker（例如 `/sources/<name>`），`kb_sources.uri` 記錄容器內路徑，因此新增 folder Source 需修改 compose 並重啟 worker。每個 Source 有自己的排除清單（存於 `kb_sources.config`），DevNote 預設排除 `README.md`、`CLAUDE.md`、`.obsidian/`。
 2. **解析**：讀取 `.md`，取 `# 標題` 與開頭的 `>` 引言作為文件摘要，解析 `##` / `###` 標題階層。**Category** 為筆記在 Source 內的資料夾路徑（例如 `🗃️資料庫系統/MongoDB`），取代 tags。`[[wikilink]]` 保留為純文字。
 3. **切塊**：依 `##` / `###` 標題切，每塊約 500–800 tokens、小幅重疊；程式碼區塊不可被切斷；每塊附 metadata（檔案路徑、Category、標題路徑、commit、mtime）。
 4. **向量化**：呼叫 Ollama 的 embedding（全系統唯一模型），存入 pgvector。
-5. **檢索**：向量 top 20 + 關鍵字 `ILIKE` top 20，以 RRF 合併，取前 5–6 塊（可選：再用 chat 模型重排）。
+5. **檢索**：向量 top 20 + 關鍵字 top 20（見下方「中文關鍵字檢索」），以 RRF 合併，取前 5–6 塊（可選：再用 chat 模型重排）。
 6. **生成**：把片段以 `[1] [2]` 編號放入 prompt，要求回答引用編號；後端發出 `citation` 事件，前端顯示來源晶片，可點開看原文。
 7. **增量同步**：以檔案內容 hash 判斷新增 / 修改 / 刪除，只重算變動檔案。
 
-**中文關鍵字檢索**：PostgreSQL 內建全文檢索對中文分詞很弱。v1 不安裝 pg_bigm / zhparser（需自訂 Postgres 映像），改以 `ILIKE` 子字串比對作為關鍵字檢索；語料小，循序掃描也夠快。若評測集顯示關鍵字召回不足，或語料大幅成長，再評估 pg_bigm。
+**中文關鍵字檢索**：PostgreSQL 內建全文檢索對中文分詞很弱。v1 不安裝 pg_bigm / zhparser（需自訂 Postgres 映像），改以 `ILIKE` 子字串比對作為關鍵字檢索；語料小，循序掃描也夠快。使用者的問題是一整句話，不能直接拿來比對，因此以規則抽取查詢詞，不額外呼叫模型：
+
+1. 英文、數字與程式識別字（例如 `pgvector`、`HNSW`、`useEffect`）各為一個查詢詞，不分大小寫。
+2. 中文部分先以標點與停用詞（例如「如何」「什麼」「怎麼」「的」）切開，每段再取相鄰兩字（bigram）作為查詢詞。
+3. 每塊的關鍵字分數為命中的不同查詢詞的權重總和（初值：英文詞 2、中文 bigram 1），比對範圍包含 `content` 與 `heading_path`。依分數取 top 20，再與向量結果以 RRF 合併。
+
+`search_notes` 工具收到的查詢字串走相同流程。若評測集顯示關鍵字召回不足，先比較改由模型抽關鍵字的效果；語料大幅成長時，再評估 pg_bigm。
 
 **兩種使用方式**
 
@@ -181,7 +221,7 @@ sequenceDiagram
 |---|---|---|---|
 | L0 | 唯讀研究：搜尋筆記、讀檔、整理摘要 | `search_notes`、`list_files`、`read_file` | 不需要 |
 | L1 | 寫入 Workspace：產出報告、改檔 | `write_file`、`edit_file` | 預設需核准，符合 Allowlist Rule 者免核准 |
-| L2 | 執行程式 | `run_python` / `shell`（sandbox 服務，無網路，限 CPU / 記憶體 / 時間） | 一律需核准，不可列入白名單 |
+| L2 | 執行程式 | `run_python` / `shell`（sandbox 服務，無網路，限 CPU / 記憶體 / 時間，只看得到目前的 Workspace） | 一律需核准，不可列入白名單 |
 
 **Workspace**
 
@@ -204,6 +244,20 @@ sequenceDiagram
 
 - 某個 Run 在 Workspace 中新增或修改的檔案，記錄於 `artifacts`，顯示在該 Run 的回覆下方，可預覽或下載。
 - 重新生成或編輯後重送時，被取代的 Run 所產生的 Artifact **不會還原**；送出前列出這些檔案提醒使用者。（之後可考慮讓每個 Workspace 都是 git repo，每個 Run 自動 commit，以支援還原。）
+- **預覽安全**：Artifact 由 agent 產生，可能受 prompt injection 影響，不能在 SPA 的網域中執行。`GET /api/workspaces/{id}/files/{path}` 的規則如下，`GET /api/uploads/{id}` 也一樣：
+  - 路徑同樣限制在 Workspace 內（防 path traversal 與 symlink 逃逸）。
+  - 一律回 `X-Content-Type-Options: nosniff`；下載加上 `Content-Disposition: attachment`。
+  - 預覽時，文字、程式碼與 Markdown 以純文字回傳，由前端渲染（見第 6 節「UX 要點」）。
+  - HTML / SVG 只在不含 `allow-scripts` 的 `<iframe sandbox>` 中顯示，回應同時加上 `Content-Security-Policy: sandbox`。
+
+**sandbox 隔離**（ADR 0001）
+
+sandbox 容器掛載整個 `workspace/`，但執行的程式碼看不到其他 Workspace：
+
+- sandbox 內分成常駐的 supervisor（接收 HTTP 請求）與每次執行時啟動的子行程。子行程以 nsjail 或 bubblewrap 啟動，在獨立的 mount namespace 中只把目標 Workspace bind 到 `/workspace`（可寫），根檔案系統唯讀，`/tmp` 為每次新建的 tmpfs。
+- 子行程以非 root、與 supervisor 不同的 uid 執行，並丟棄所有 capability，因此無法終止或修改 supervisor。
+- 執行結束（含逾時、取消）時終止整個行程群組並丟棄 `/tmp`，不會有狀態殘留到下一次執行。
+- 建立 namespace 需要給 sandbox 容器額外的權限（自訂 seccomp profile 或 `CAP_SYS_ADMIN`）。這些權限只給 sandbox，不給 worker，子行程本身不保留任何權限。P5 需先驗證這個做法在 Docker Desktop for Mac 上可行；若不可行，改為每個 Workspace 一個專屬 uid、目錄權限 `700`，子行程以該 uid 執行（同樣需實測檔案擁有者在 bind mount 上是否生效）。
 
 Agent 迴圈：規劃 → 選工具 → 執行 → 觀察 → 重複，直到完成或達到最大步數。
 
@@ -243,6 +297,14 @@ api/app/
 - Run 一律由 worker 執行。執行過程的事件寫入 Redis Streams（每個 Run 一個 stream），api 的 `GET /api/runs/{id}/events` 讀取該 stream 並轉為 SSE，支援 `Last-Event-ID` 接續；重新整理頁面後可以繼續訂閱進行中的 Run。
 - **取消**：只有 `POST /api/runs/{id}/cancel` 會取消 Run；客戶端斷線不會中止 Run。
 - **等待核准**：Run 進入 `awaiting_approval` 狀態，釋放推論閘門，結束目前的 Celery 工作（不佔用 worker）。核准或拒絕後重新排入一個接續工作，從 `steps` 重建上下文繼續執行。等待核准沒有逾時，由使用者自行取消。
+- **失聯回收**：api 排入 Run（含核准後的接續工作）時把 `runs.heartbeat_at` 設為現在。worker 取得工作後每 10 秒更新一次，排隊等待推論閘門時也要更新。beat 每分鐘檢查一次，下列 Run 會被標為 `failed`（`error = worker_lost`）、發布 `error` 事件，對話隨即解除鎖定：
+  - `running` 的 Run：`heartbeat_at` 超過 60 秒未更新。
+  - `queued` 的 Run：`heartbeat_at` 超過 10 分鐘未更新。
+
+  以上數值皆為初值。`awaiting_approval` 的 Run 不在回收範圍內。
+- **不重複執行**：
+  - Celery 工作在取得時就 ack（不使用 `acks_late`），因此 worker 崩潰時工作不會被重送；改由失聯回收把 Run 標為失敗，使用者再重新生成。
+  - 核准、拒絕與執行工具都以條件式更新推進 Step 狀態（例如 `UPDATE steps SET status = 'running' WHERE id = ? AND status = 'approved'`），只有更新成功的一方能繼續。重複送出的核准、或重複排入的接續工作，都不會讓同一個工具呼叫執行兩次。
 
 Run 流程：
 
@@ -277,16 +339,16 @@ Run 流程：
 | POST | /api/messages/{id}/edit | 編輯後重送 |
 | GET | /api/runs/{id} | Run 狀態與 Steps |
 | GET | /api/runs/{id}/events | SSE Run 事件（支援 `Last-Event-ID`） |
-| POST | /api/runs/{id}/steps/{n}/approve | 核准 / 拒絕（附可選理由） |
+| POST | /api/runs/{id}/steps/{n}/approve | 核准 / 拒絕（附可選理由）；該 Step 已不是待核准狀態時回 409 |
 | POST | /api/runs/{id}/cancel | 取消 Run |
-| POST | /api/uploads | 上傳圖片 / 文件（文件於背景解析；Workspace 對話另複製到 `uploads/`） |
-| GET | /api/uploads/{id} | 查詢附件與解析狀態 |
+| POST | /api/uploads | 上傳圖片 / 文件，必須指定 `conversation_id`（文件於背景解析） |
+| GET | /api/uploads/{id} | 查詢附件與解析狀態；預覽 / 下載（安全規則同 Artifact） |
 | POST | /api/stt | 上傳音檔，回傳辨識文字 |
 | GET | /api/models | 模型清單與能力（`tools` / `vision`） |
 | GET / POST | /api/workspaces | 列表 / 建立 |
 | DELETE | /api/workspaces/{id} | 刪除；仍有對話綁定時回 409 並列出這些對話 |
 | GET | /api/workspaces/{id}/files | 檔案樹 |
-| GET | /api/workspaces/{id}/files/{path} | 預覽 / 下載檔案 |
+| GET | /api/workspaces/{id}/files/{path} | 預覽 / 下載檔案（安全規則見 F3 Artifact） |
 | GET / POST / DELETE | /api/workspaces/{id}/allowlist-rules | 管理 Allowlist Rule |
 | POST | /api/kb/sources | 新增 Knowledge Source（git / 資料夾） |
 | POST | /api/kb/sources/{id}/sync | 觸發同步（背景工作） |
@@ -300,8 +362,8 @@ Run 流程：
 
 ### 併發與資源
 
-- **推論閘門**：單機 GPU 只適合低併發。以 Redis 實作跨行程的推論閘門（同時推論數預設 1–2），優先序為：未綁定 Workspace 的對話 Run > Cowork Run > ingest（embedding）。排隊中的 Run 發出 `queued` 事件回報排隊狀態。
-- 設定集中管理：模型名稱與能力標記、`num_ctx`、temperature、檢索參數、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限。
+- **推論閘門**：單機 GPU 只適合低併發。以 Redis 實作跨行程的推論閘門（同時推論數預設 1–2），優先序為：未綁定 Workspace 的對話 Run > 附件處理 > Cowork Run > 知識庫 ingest（embedding）。附件處理排在 Cowork Run 之前，因為文件解析完成前使用者無法送出訊息。排隊中的 Run 發出 `queued` 事件回報排隊狀態。
+- 設定集中管理：模型名稱與能力標記、`num_ctx`、temperature、檢索參數（含關鍵字權重與停用詞）、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限、heartbeat 與失聯回收門檻、未送出附件的保留時間。
 
 ## 6. 前端規格（Vue 3）
 
@@ -335,6 +397,7 @@ Run 流程：
 - 重新生成或編輯後重送時，若被取代的 Run 產生過 Artifact，先列出這些檔案提醒使用者。
 - 顯示文件解析中 / 失敗、錄音中 / 辨識中的狀態；文件解析完成前不可送出。
 - 引用來源以晶片顯示，Cowork 的每一步可展開看輸入與輸出。
+- 模型輸出、Artifact 與上傳檔都視為不可信內容：markdown-it 關閉 raw HTML，Mermaid 使用 `securityLevel: 'strict'`，HTML / SVG 預覽只放在不含 `allow-scripts` 的 `<iframe sandbox>` 中。
 
 ## 7. 資料庫規格（PostgreSQL 16 + pgvector）
 
@@ -344,12 +407,12 @@ Run 流程：
 |---|---|
 | conversations | id (uuid), title, model, system_prompt, workspace_id (FK, nullable；第一則訊息後鎖定), permission_ceiling (L0 / L1 / L2, nullable), auto_retrieval (bool, 預設 true), created_at, updated_at |
 | messages | id, conversation_id (FK), role, content, status (streaming / complete / error / cancelled), superseded_at (nullable), model, meta (jsonb：citations、tokens/s、耗時), created_at |
-| runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, status (queued / running / awaiting_approval / done / failed / cancelled), error, created_at, finished_at |
+| runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, status (queued / running / awaiting_approval / done / failed / cancelled), error, heartbeat_at (nullable), created_at, finished_at |
 | steps | id, run_id (FK), step_no, type (model_call / tool_call), tool_name, tool_level, input (jsonb), output (jsonb), status (pending_approval / approved / rejected / running / ok / failed), rejection_reason, duration_ms, created_at |
 | workspaces | id, name, path (`workspace/` 下的相對路徑), created_at |
 | allowlist_rules | id, workspace_id (FK), tool_name, path_glob, created_at |
 | artifacts | id, run_id (FK), workspace_id (FK), path, change (created / modified), sha256, size, created_at |
-| attachments | id, message_id (FK, nullable：上傳時尚未綁定訊息), kind (image / document), path, mime, size, sha256, parse_status (pending / done / failed / unsupported), text_path (解析後的 Markdown), workspace_copy_path (nullable), token_count, created_at |
+| attachments | id, conversation_id (FK), message_id (FK, nullable：送出前尚未綁定訊息), kind (image / document), path, mime, size, sha256, parse_status (pending / done / failed / unsupported), text_path (解析後的 Markdown), workspace_copy_path (nullable), token_count, created_at |
 | attachment_excerpts | id, attachment_id (FK), chunk_index, content, token_count, embedding (vector(N)) |
 | kb_sources | id, name, type (git / folder), uri, branch, last_commit, last_synced_at, status, config (jsonb：排除清單等) |
 | kb_documents | id, source_id (FK), path, sha256, title, summary, category, mtime, status |
@@ -360,8 +423,10 @@ Run 流程：
 
 - `messages (conversation_id, created_at)`
 - `runs (conversation_id)` 部分唯一索引，條件為 `status IN ('queued', 'running', 'awaiting_approval')`，保證一個對話同時只有一個進行中的 Run
+- `runs (status, heartbeat_at)`：供失聯回收查詢
 - `steps (run_id, step_no)`
 - `artifacts (run_id)`
+- `attachments (conversation_id)`、`attachments (message_id)`
 - `workspaces` 唯一 `(name)`
 - `kb_documents` 唯一 `(source_id, path)`
 - `kb_chunks.embedding` 使用 HNSW（cosine）。附件片段的檢索範圍限定在單一對話，資料量小，不建向量索引
@@ -408,25 +473,30 @@ AgentPlatform/
 
 **部署**
 
-Compose 服務：`db`（pgvector 映像）、`redis`、`api`、`worker`（與 api 同一映像）、`sandbox`（只接 `internal: true` 網路，只掛載 `workspace/`）。前端開發時直接在本機 `npm run dev`。Ollama 與 whisper-server 不放進 Docker（Mac 容器用不到 GPU）。`api` 映像需安裝 ffmpeg。
+Compose 服務：
+- `db`（pgvector 映像）、`redis`、`api`。
+- `worker`（`runs` 佇列）、`worker-attachments`、`worker-ingest`、`beat`：四者與 api 使用同一映像。
+- `sandbox`：只接 `sandbox` 網路，隔離方式見 F3「sandbox 隔離」。
+
+網路與各服務的掛載見第 3 節。前端開發時直接在本機 `npm run dev`。Ollama 與 whisper-server 不放進 Docker（Mac 容器用不到 GPU）。`api` 映像需安裝 ffmpeg。
 
 ## 9. 開發路線（時間為粗估）
 
 | 階段 | 內容 | 驗收 |
 |---|---|---|
 | P0（約 1 週） | 安裝 Ollama 與 whisper.cpp，實測 4B–12B 模型的記憶體、速度、vision、tool calling、embedding，以及 Whisper 各尺寸的中英混合辨識率與速度 | 決定模型清單與能力標記（含 STT 模型）、`num_ctx` |
-| P1（2–3 週） | Run 執行模型（Celery worker、Redis Streams、推論閘門）+ 前端聊天 + 對話存 DB | 能穩定多輪對話、可停止、重新整理後可接續進行中的 Run、可載入歷史 |
+| P1（2–3 週） | Run 執行模型（Celery worker、Redis Streams、推論閘門）+ 前端聊天 + 對話存 DB | 能穩定多輪對話、可停止、重新整理後可接續進行中的 Run、可載入歷史；強制終止 worker 後，Run 會被標為失敗，對話可繼續使用 |
 | P2（2–3 週） | 圖片 / 文件輸入、文件解析、附件片段、語音輸入 | 貼圖提問可得到合理回答；上傳 PDF / Word / Excel 可針對內容提問；錄音可轉成正確的繁體文字 |
 | P3（2–3 週） | 知識庫同步、切塊、混合檢索、自動檢索、引用顯示、評測集 | 評測集建立完成並量出 recall@5 基準值；針對筆記提問，回答附正確來源 |
 | P4（2–3 週） | Workspace、權限上限、L0 工具、Step 時間軸 | 在綁定 Workspace 的對話中完成「整理某主題筆記成摘要」 |
-| P5（3 週以上） | L1 / L2 工具、核准流程、Allowlist Rule、sandbox 服務、Artifact | 產出 Artifact，並可核准或拒絕每個動作；被拒絕後模型能改變做法 |
+| P5（3 週以上） | L1 / L2 工具、核准流程、Allowlist Rule、sandbox 服務、Artifact | 產出 Artifact，並可核准或拒絕每個動作；被拒絕後模型能改變做法；L2 程式無法讀寫其他 Workspace、連不到 db 與 redis |
 
 ## 10. 風險與待決事項
 
 1. **小模型 agent 穩定度**：可能需要更嚴格的工具 schema、更短的步驟與更多重試；以權限上限減少提供給模型的工具數量；必要時 Cowork 只做 L0–L1。
 2. **記憶體壓力**：RAG 片段、長歷史與圖片會放大 KV cache，需限制 `num_ctx` 與檢索片段數，舊圖片以文字佔位取代。
-3. **檢索品質**：`ILIKE` 能比對中文子字串，但沒有相關性權重；以評測集量化，若關鍵字召回不足再評估 pg_bigm。
-4. **安全**：sandbox 隔離、Workspace 路徑限制、核准機制，任何一項偷懶都可能讓 agent 動到不該動的檔案。sandbox 為常駐容器，兩次執行之間可能殘留暫存檔或行程，需在每次執行後清理或定期重啟。
+3. **檢索品質**：`ILIKE` 加上規則式抽詞能比對中文子字串，但中文 bigram 會帶入雜訊，權重也很粗略；以評測集量化，若關鍵字召回不足，先試模型抽關鍵字，再評估 pg_bigm。
+4. **安全**：sandbox 隔離、Workspace 路徑限制、核准機制、預覽防護，任何一項偷懶都可能讓 agent 動到不該動的檔案。sandbox 為了建立 namespace 需要額外的容器權限，設定錯誤反而會擴大風險；隔離方式在 P5 實測後定案。
 5. **Run 的暫停與續跑**：等待核准時要把 Run 的狀態完整寫入 DB，核准後再從 `steps` 重建上下文，實作比單一迴圈複雜，需要測試中斷與續跑的各種情境。
 6. **模型選型**：Gemma 新世代的尺寸、vision 與 tool calling 支援度，以 P0 實測為準。
 7. **語音辨識品質**：中英夾雜的技術名詞容易辨識錯，簡繁轉換也可能轉錯詞；以「先填入輸入框讓使用者修改」降低影響。
