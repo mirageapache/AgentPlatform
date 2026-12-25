@@ -23,7 +23,7 @@ _Avoid_: tag、標籤
 _Avoid_: 知識庫片段、kb chunk
 
 **Auto Retrieval（自動檢索）**:
-未綁定 Workspace 的對話中，系統在每個 Run 開始前自動檢索知識庫並把片段放進 prompt。綁定 Workspace 的對話不做自動檢索，改由模型透過工具自行查詢。
+系統在每個 Run 開始前自動檢索知識庫並把片段放進 prompt；每個對話可以各自開關。模型另外還能在 Run 進行中透過工具自行查詢。
 _Avoid_: RAG（泛稱，不特指這個機制）
 
 **Embedding Model（嵌入模型）**:
@@ -32,18 +32,15 @@ _Avoid_: RAG（泛稱，不特指這個機制）
 ### 對話
 
 **Conversation（對話）**:
-使用者與助理之間的一串訊息。一般聊天與 agent 工作都是對話；差別只在對話是否綁定 Workspace，以及綁定時的 Permission Ceiling。
-_Avoid_: 任務、Task、Cowork 任務
+使用者與助理之間的一串訊息，也就是側邊欄裡的一筆。每個對話都綁定一個 Workspace；單純的問答與多步驟的 agent 工作都在對話中進行，沒有模式之分。
+_Avoid_: 任務、Task、Cowork（已停用的功能名稱）、聊天模式 / agent 模式
 
 **Run（執行）**:
-為了回應一則 user 訊息而產生一則 assistant 回覆的完整過程，由一或多個 Step 組成。一般聊天就是只有一個 Step、沒有工具的 Run。
+為了回應一則 user 訊息而產生一則 assistant 回覆的完整過程，由一或多個 Step 組成。模型判斷不需要工具時，Run 只有一個 Step。
 _Avoid_: 任務、job
 
 **Step（步驟）**:
 Run 中的一個單位：一次模型呼叫，或一次工具呼叫（含其 Approval 與觀察結果）。
-
-**Cowork**:
-功能名稱，指「綁定 Workspace 的對話」，不是一個獨立的實體。
 
 **Superseded Message（被取代的訊息）**:
 因「重新生成」或「編輯後重送」而失效的訊息；保留紀錄但不再屬於對話的有效歷史。
@@ -52,18 +49,18 @@ _Avoid_: 已刪除訊息
 ### Agent 與安全
 
 **Workspace（工作區）**:
-一個具名、可被多個對話重複使用的資料夾，是 agent 唯一能讀寫檔案的範圍。
+一個具名的資料夾，是 agent 唯一能讀寫檔案的範圍。每個對話都綁定一個，預設在建立對話時自動建立；多個對話也可以共用同一個。
 _Avoid_: 工作資料夾、workspace_path
 
 **Artifact（產出檔案）**:
-某個 Run 在 Workspace 中新增或修改的檔案。未綁定 Workspace 的對話不會產生 Artifact。
+某個 Run 在 Workspace 中新增或修改的檔案。
 _Avoid_: 輸出檔、可下載檔案
 
 **Tool Level（工具等級）**:
 工具依危險程度分為 L0（唯讀）、L1（寫入 Workspace）、L2（執行程式）。等級屬於工具本身，決定是否需要核准。
 
 **Permission Ceiling（權限上限）**:
-一個對話被允許使用的最高 Tool Level；超過上限的工具不會提供給模型。
+一個對話被允許使用的最高 Tool Level；超過上限的工具不會提供給模型。它是控制對話能用哪些工具的唯一設定。
 _Avoid_: 任務等級
 
 **Approval（核准）**:

@@ -1,0 +1,1048 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 平台｜畫面 Demo</title>
+<!--
+  畫面 Demo（靜態原型，資料皆為假資料）
+  - 對應 docs/spec.md v0.5 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
+  - 每個對話都綁定一個 Workspace，要不要使用工具由模型判斷；沒有「聊天 / agent」模式之分（ADR 0003）
+  - 元件使用 Anchor UI v1.1.0（vendor/anchor-ui.js 為打包後的單一檔案，vendor/anchor-ui.css 為 tokens + reset）
+  - 標示「自製」的區塊是 Anchor UI 目前沒有、需要在本專案另外做的元件
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/anchor-ui.css">
+<style>
+  :root {
+    /* Anchor UI 的 --font-ui 沒有中文字型，這裡補上繁中 fallback */
+    --font-ui: 'Inter', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', system-ui, sans-serif;
+    --side-w: 280px;
+    --panel-w: 320px;
+    --thread-w: 760px;
+  }
+  html, body { height: 100%; }
+  body { overflow: hidden; }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; color: inherit; }
+  .mono { font-family: var(--font-mono); font-size: var(--text-xs); }
+  .muted { color: var(--color-text-muted); }
+  .sec { color: var(--color-text-secondary); }
+  .row { display: flex; align-items: center; gap: var(--space-sm); }
+  .wrap { flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .ico { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  aui-tag { --aui-tag-font: var(--font-ui); }
+
+  /* ── App shell（自製）── */
+  .app { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); height: 100dvh; }
+  .side { display: flex; flex-direction: column; min-height: 0; background: var(--color-surface); border-right: 1px solid var(--color-border); }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 18px 16px 14px; }
+  .brand-mark { width: 28px; height: 28px; border-radius: var(--radius-md); background: var(--color-brand-600); color: #fff; display: grid; place-items: center; }
+  .brand-name { font-weight: var(--weight-semibold); letter-spacing: -0.01em; }
+  .brand-sub { font-size: var(--text-2xs); color: var(--color-text-muted); }
+  .side-pad { padding: 0 12px; }
+  .nav { display: grid; gap: 2px; padding: 12px; }
+  .nav a, .conv { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius-md); color: var(--color-text-secondary); transition: background var(--transition-base), color var(--transition-base); }
+  .nav a:hover, .conv:hover { background: var(--color-brand-dim); color: var(--color-text-primary); }
+  .nav a[aria-current="page"] { background: var(--color-surface-plus); color: var(--color-brand-text); font-weight: var(--weight-medium); box-shadow: var(--shadow-sm); }
+  [data-theme="dark"] .nav a[aria-current="page"] { background: var(--color-brand-dim); box-shadow: none; }
+  .convs { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 12px; }
+  .group-label { font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: .06em; color: var(--color-text-muted); padding: 14px 10px 6px; }
+  .conv { padding: 7px 10px; }
+  .conv[aria-current="page"] { background: var(--color-brand-dim); color: var(--color-text-primary); }
+  .conv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--color-neutral-light); }
+  .dot.ok { background: var(--color-success); }
+  .dot.wait { background: var(--color-warning); box-shadow: 0 0 0 3px var(--color-warning-dim); }
+  .dot.run { background: var(--color-info); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .side-foot { border-top: 1px solid var(--color-border); padding: 12px 16px; display: grid; gap: 8px; font-size: var(--text-xs); color: var(--color-text-secondary); }
+  .side-foot .line { display: flex; align-items: center; gap: 8px; }
+
+  main { display: flex; flex-direction: column; min-width: 0; height: 100dvh; background: var(--color-bg); }
+  .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 20px; min-height: 56px; border-bottom: 1px solid var(--color-border); background: var(--color-base); flex-wrap: wrap; }
+  .topbar h1 { font-size: var(--text-base); font-weight: var(--weight-semibold); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu-btn { display: none; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); background: var(--color-base); font-size: var(--text-xs); color: var(--color-text-secondary); white-space: nowrap; }
+  button.chip { cursor: pointer; }
+  button.chip:hover { border-color: var(--color-ghost-border); color: var(--color-text-primary); }
+  button.chip[aria-expanded="true"] { border-color: var(--color-brand-border); background: var(--color-brand-dim); color: var(--color-brand-text); }
+  .menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: 0; background: none; text-align: left; border-radius: var(--radius-sm); cursor: pointer; font-size: var(--text-sm); }
+  .menu-item:hover, .menu-item:focus-visible { background: var(--color-brand-dim); outline: none; }
+  .menu-item[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+
+  /* 開關（自製：Anchor UI 沒有 switch） */
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-secondary); cursor: pointer; }
+  .switch input { appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--color-ghost-border); position: relative; cursor: pointer; transition: background var(--transition-base); margin: 0; }
+  .switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform var(--transition-base); }
+  .switch input:checked { background: var(--color-brand-600); }
+  .switch input:checked::after { transform: translateX(14px); }
+
+  /* ── 對話 ── */
+  .chat { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .chat-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .thread { flex: 1; min-height: 0; overflow-y: auto; padding: 28px 20px 12px; scroll-behavior: smooth; }
+  .thread-in { max-width: var(--thread-w); margin: 0 auto; display: grid; gap: 28px; }
+  .msg-user { justify-self: end; max-width: 85%; background: var(--color-brand-dim); border: 1px solid var(--color-brand-border); padding: 10px 14px; border-radius: 14px 14px 4px 14px; font-size: var(--text-base); line-height: var(--leading-relaxed); }
+  .msg-user .atts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .msg-ai { display: grid; gap: 12px; min-width: 0; }
+  .ai-head { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-muted); }
+  .ai-avatar { width: 22px; height: 22px; border-radius: 6px; background: var(--color-brand-600); color: #fff; display: grid; place-items: center; }
+  .md { font-size: var(--text-base); line-height: 1.75; min-width: 0; }
+  .md > * + * { margin-top: 12px; }
+  .md h3 { font-size: var(--text-base); font-weight: var(--weight-semibold); margin-top: 20px; }
+  .md ul, .md ol { padding-left: 22px; display: grid; gap: 4px; }
+  .md code { font-family: var(--font-mono); font-size: .86em; background: var(--color-surface); border: 1px solid var(--color-border); padding: 1px 5px; border-radius: 4px; }
+  .md pre { background: var(--color-base); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 12px 14px; overflow-x: auto; }
+  .md pre code { background: none; border: 0; padding: 0; font-size: var(--text-xs); line-height: 1.7; }
+  .md table { border-collapse: collapse; width: 100%; font-size: var(--text-sm); }
+  .md th, .md td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--color-border); }
+  .md th { font-weight: var(--weight-semibold); color: var(--color-text-secondary); font-size: var(--text-xs); }
+  .cite { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin: 0 1px; border-radius: 9px; border: 0; background: var(--color-brand-dim); color: var(--color-brand-text); font-size: 11px; font-weight: var(--weight-semibold); cursor: pointer; vertical-align: 2px; }
+  .cite:hover { background: var(--color-brand-600); color: #fff; }
+  .caret { display: inline-block; width: 7px; height: 16px; background: var(--color-brand-500); vertical-align: -2px; margin-left: 2px; animation: pulse 1s steps(2) infinite; }
+  .sources { display: flex; flex-wrap: wrap; gap: 6px; }
+  .src { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 4px 10px 4px 4px; border-radius: var(--radius-pill); border: 1px solid var(--color-border); background: var(--color-base); font-size: var(--text-xs); cursor: pointer; }
+  .src:hover { border-color: var(--color-brand-border); background: var(--color-brand-50); }
+  .src b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--color-brand-dim); color: var(--color-brand-text); font-size: 11px; }
+  .src span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ai-foot { display: flex; align-items: center; gap: 2px; color: var(--color-text-muted); font-size: var(--text-xs); }
+  .ai-foot .meta { margin-left: 8px; }
+  .notice { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-muted); }
+
+  /* Run 時間軸（自製） */
+  .run { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-base); overflow: hidden; }
+  .run-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: var(--text-xs); color: var(--color-text-secondary); border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
+  .run-head strong { color: var(--color-text-primary); font-weight: var(--weight-semibold); }
+  .steps { list-style: none; margin: 0; padding: 6px 0; }
+  .step { position: relative; }
+  .step::before { content: ''; position: absolute; left: 25px; top: 30px; bottom: -8px; width: 1px; background: var(--color-border); }
+  .step:last-child::before { display: none; }
+  .step > details > summary { list-style: none; display: grid; grid-template-columns: 24px auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 14px; cursor: pointer; }
+  .step > details > summary::-webkit-details-marker { display: none; }
+  .step > details > summary:hover { background: var(--color-bg); }
+  .st { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--color-success-dim); color: var(--color-success-text); position: relative; z-index: 1; }
+  .st .ico { width: 13px; height: 13px; stroke-width: 2.25; }
+  .st.running { background: var(--color-info-dim); color: var(--color-info-text); }
+  .st.pending_approval { background: var(--color-warning-dim); color: var(--color-warning-text); }
+  .st.rejected, .st.failed { background: var(--color-danger-dim); color: var(--color-danger-text); }
+  .spin { animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .step-name { font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 500; display: inline-flex; align-items: center; gap: 8px; }
+  .step-sum { font-size: var(--text-sm); color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step-dur { font-size: var(--text-2xs); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+  .step-body { margin: 2px 14px 10px 48px; display: grid; gap: 8px; }
+  .io { font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+  .io-label { font-size: var(--text-2xs); color: var(--color-text-muted); font-weight: var(--weight-semibold); letter-spacing: .05em; }
+  .approval { margin: 4px 14px 12px 48px; border: 1px solid var(--color-warning-border); background: var(--color-warning-bg); border-radius: var(--radius-md); padding: 14px; display: grid; gap: 12px; }
+  .approval h4 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); display: flex; align-items: center; gap: 8px; color: var(--color-warning-text); }
+  .approval p { margin: 0; font-size: var(--text-xs); color: var(--color-text-secondary); }
+  .approval aui-code-view::part(base) { max-height: 220px; } /* 由元件內部的捲動區限制高度，避免內容蓋到下方按鈕 */
+  .rejected-note { margin: 0 14px 10px 48px; font-size: var(--text-xs); color: var(--color-danger-text); background: var(--color-error-bg); border-radius: var(--radius-sm); padding: 8px 10px; }
+
+  /* Artifact 卡片（自製） */
+  .arts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .art { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-base); cursor: pointer; text-align: left; }
+  .art:hover { border-color: var(--color-brand-border); }
+  .art-ic { width: 36px; height: 36px; border-radius: var(--radius-sm); background: var(--color-brand-dim); color: var(--color-brand-text); display: grid; place-items: center; }
+  .art-name { font-family: var(--font-mono); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .art-meta { font-size: var(--text-2xs); color: var(--color-text-muted); }
+
+  /* Composer（自製） */
+  .composer-wrap { padding: 8px 20px 18px; }
+  .composer { max-width: var(--thread-w); margin: 0 auto; background: var(--color-base); border: 1px solid var(--color-ghost-border); border-radius: var(--radius-xl); padding: 10px 10px 8px 14px; display: grid; gap: 6px; transition: border-color var(--transition-base), box-shadow var(--transition-base); }
+  .composer:focus-within { border-color: var(--color-brand-500); box-shadow: 0 0 0 3px var(--color-brand-dim); }
+  .composer textarea { border: 0; outline: 0; resize: none; background: none; font: inherit; font-size: var(--text-base); line-height: 1.6; color: inherit; max-height: 200px; padding: 4px 0; width: 100%; }
+  .composer textarea::placeholder { color: var(--color-text-muted); }
+  .composer-bar { display: flex; align-items: center; gap: 4px; }
+  .att { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--color-surface); border: 1px solid var(--color-border); font-size: var(--text-xs); }
+  .att .mono { color: var(--color-text-primary); }
+  .hint { max-width: var(--thread-w); margin: 6px auto 0; font-size: var(--text-2xs); color: var(--color-text-muted); display: flex; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+  .rec { display: flex; align-items: center; gap: 8px; color: var(--color-danger-text); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-danger); animation: pulse 1s infinite; }
+
+  /* 右側「對話設定」面板（自製：ConversationSettings + FileTree） */
+  .panel { width: var(--panel-w); border-left: 1px solid var(--color-border); background: var(--color-base); display: flex; flex-direction: column; min-height: 0; }
+  .panel-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--color-border); }
+  .panel-head h2 { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+  .panel-body { flex: 1; overflow-y: auto; }
+  .scrim { display: none; }
+  .set { display: grid; gap: 8px; min-width: 0; padding: 14px 16px; border-bottom: 1px solid var(--color-border); }
+  .set:last-child { border-bottom: 0; }
+  .set h3 { margin: 0; font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: .06em; text-transform: uppercase; color: var(--color-text-muted); }
+  .set-note { font-size: var(--text-xs); line-height: 1.6; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+  .set-note .ico { width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+  .ws-name { display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; }
+  .ws-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-bg); }
+  .path .mono { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .tree { list-style: none; margin: 0 -8px; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); }
+  .tree ul { list-style: none; margin: 0; padding-left: 16px; }
+  .tree .node { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border: 0; background: none; border-radius: var(--radius-sm); text-align: left; cursor: pointer; color: var(--color-text-secondary); }
+  .tree .node:hover { background: var(--color-surface); color: var(--color-text-primary); }
+  .tree .dir { color: var(--color-text-primary); font-weight: 500; cursor: default; }
+  .badge { font-family: var(--font-ui); font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
+  .tree .badge { margin-left: auto; }
+  .badge.new { background: var(--color-success-dim); color: var(--color-success-text); }
+  .badge.mod { background: var(--color-warning-dim); color: var(--color-warning-text); }
+  .rule { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); }
+  /* 勾選框（自製：Anchor UI 沒有 checkbox） */
+  .check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-sm); cursor: pointer; }
+  .check input { flex: none; margin-top: 3px; accent-color: var(--color-danger); }
+  [hidden] { display: none !important; }
+
+  /* 新對話（尚未送出第一則訊息的對話） */
+  .empty { flex: 1; min-height: 0; display: flex; overflow-y: auto; padding: 24px 20px; }
+  .empty-in { margin: auto; width: 100%; max-width: var(--thread-w); display: grid; gap: 22px; }
+  .empty h2 { font-size: var(--text-3xl); font-weight: var(--weight-semibold); letter-spacing: -0.02em; text-align: center; margin: 0; }
+  .empty-sub { text-align: center; color: var(--color-text-secondary); margin: -10px 0 0; }
+  .sel { height: 36px; min-width: 0; max-width: 100%; padding: 0 30px 0 12px; border-radius: var(--radius-md); border: 1px solid var(--color-ghost-border); background: var(--color-base); font: inherit; color: inherit; }
+  .lbl { display: grid; gap: 6px; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-secondary); }
+  .suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .suggest button { text-align: left; padding: 12px 14px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-base); cursor: pointer; display: grid; gap: 2px; }
+  .suggest button:hover { border-color: var(--color-brand-border); }
+  .suggest small { color: var(--color-text-muted); }
+
+  /* ── 管理頁 ── */
+  .page { flex: 1; overflow-y: auto; padding: 28px 28px 48px; }
+  .page-in { max-width: 1040px; margin: 0 auto; display: grid; gap: 24px; }
+  .page-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .page-head h1 { font-size: var(--text-2xl); font-weight: var(--weight-semibold); letter-spacing: -0.01em; margin: 0; }
+  .page-head p { margin: 4px 0 0; color: var(--color-text-secondary); }
+  .card { background: var(--color-base); border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
+  .card-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
+  .card-head h2 { margin: 0; font-size: var(--text-base); font-weight: var(--weight-semibold); }
+  .card-head p { margin: 2px 0 0; font-size: var(--text-xs); color: var(--color-text-muted); }
+  .card-body { padding: 18px; }
+  .tbl-wrap { overflow-x: auto; }
+  .tbl { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  .tbl th { text-align: left; font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-text-muted); padding: 10px 18px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+  .tbl td { padding: 12px 18px; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
+  .tbl tr:last-child td { border-bottom: 0; }
+  .tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .stat { padding: 14px 16px; background: var(--color-base); border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
+  .stat dt { font-size: var(--text-xs); color: var(--color-text-muted); }
+  .stat dd { margin: 4px 0 0; font-size: var(--text-xl); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+  .stat dd small { font-size: var(--text-xs); font-weight: 400; color: var(--color-text-muted); margin-left: 4px; }
+  .split { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .ws-list { display: grid; gap: 8px; }
+  .ws-item { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-base); }
+  .ws-item:hover { border-color: var(--color-ghost-border); }
+  .ws-item[aria-current="true"] { border-color: var(--color-brand-500); box-shadow: 0 0 0 3px var(--color-brand-dim); }
+  .ws-item strong { font-weight: var(--weight-semibold); }
+  .kv { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 8px 16px; font-size: var(--text-sm); margin: 0; }
+  .kv dt { color: var(--color-text-muted); }
+  .kv dd { margin: 0; }
+  .form { display: grid; gap: 16px; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+  form[data-form="kb"] aui-field { flex: 1; min-width: 0; }
+  .hit { padding: 14px 18px; border-bottom: 1px solid var(--color-border); display: grid; gap: 6px; }
+  .hit:last-child { border-bottom: 0; }
+  .hit-path { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+  .hit-text { font-size: var(--text-sm); color: var(--color-text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .hit mark { background: var(--color-warning-dim); color: inherit; border-radius: 2px; padding: 0 1px; }
+  .terms { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--color-border); font-size: var(--text-xs); color: var(--color-text-muted); }
+  .range { display: block; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-secondary); }
+  .range span { margin-left: 6px; }
+  .range input { display: block; accent-color: var(--color-brand-600); width: 100%; margin-top: 22px; }
+  .drawer-body { display: grid; gap: 14px; }
+  .excerpt { font-size: var(--text-sm); line-height: 1.75; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 14px; }
+  aui-drawer { --aui-drawer-width: 520px; }
+
+  @media (max-width: 1180px) { /* 空間不足時，對話設定面板改為覆蓋在右側 */
+    .panel { position: fixed; inset: 0 0 0 auto; z-index: 15; width: min(var(--panel-w), 92vw); box-shadow: var(--shadow-drawer); }
+    .scrim { display: block; position: fixed; inset: 0; z-index: 14; background: var(--color-backdrop); }
+  }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .side { position: fixed; inset: 0 auto 0 0; width: min(var(--side-w), 86vw); z-index: 20; transform: translateX(-100%); transition: transform var(--transition-theme); box-shadow: var(--shadow-drawer); }
+    .app.nav-open .side { transform: none; }
+    .menu-btn { display: inline-flex; }
+    .split { grid-template-columns: minmax(0, 1fr); }
+    .suggest { grid-template-columns: minmax(0, 1fr); }
+    .page { padding: 20px 16px 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" id="side"></aside>
+  <main id="main"></main>
+</div>
+
+<!-- 全域浮層：皆為 Anchor UI 元件 -->
+<aui-drawer id="drawer" placement="right" heading="預覽"><div id="drawer-body" class="drawer-body"></div></aui-drawer>
+
+<aui-modal id="m-rule" heading="新增 Allowlist Rule" description="符合規則的工具呼叫免核准。規則只能是「工具 + Workspace 內的路徑 glob」。" size="sm">
+  <div class="form">
+    <aui-field label="工具"><aui-segmented id="rule-tool" value="write_file"></aui-segmented></aui-field>
+    <aui-field label="路徑 glob" description="相對於 Workspace 根目錄"><aui-input id="rule-glob" placeholder="output/**"></aui-input></aui-field>
+    <p class="notice"><svg class="ico"><use href="#i-shield"/></svg>L2 工具（run_python、shell）永遠需要人工核准，不能加入規則。</p>
+  </div>
+  <aui-button slot="footer" variant="ghost" data-act="close-modal">取消</aui-button>
+  <aui-button slot="footer" variant="primary" data-act="add-rule">新增規則</aui-button>
+</aui-modal>
+
+<aui-modal id="m-del-conv" heading="刪除對話" size="sm">
+  <div class="form" id="del-conv-body"></div>
+  <aui-button slot="footer" variant="ghost" data-act="close-modal">取消</aui-button>
+  <aui-button slot="footer" variant="danger" data-act="confirm-del-conv">刪除對話</aui-button>
+</aui-modal>
+
+<aui-modal id="m-source" heading="新增 Knowledge Source" size="md">
+  <div class="form">
+    <aui-field label="類型"><aui-segmented id="src-type" value="git"></aui-segmented></aui-field>
+    <aui-field label="名稱"><aui-input id="src-name" placeholder="例如：DevNote"></aui-input></aui-field>
+    <aui-field label="Git 倉庫網址"><aui-input id="src-uri" placeholder="https://github.com/…"></aui-input></aui-field>
+    <aui-field label="排除清單" description="每行一個路徑或 glob"><aui-input id="src-exclude" multiline rows="3" value="README.md&#10;CLAUDE.md&#10;.obsidian/"></aui-input></aui-field>
+    <p class="notice" id="src-note" hidden><svg class="ico"><use href="#i-info"/></svg>folder 類型需先在 docker-compose.yml 以唯讀方式掛載進 worker，並重啟 worker。</p>
+  </div>
+  <aui-button slot="footer" variant="ghost" data-act="close-modal">取消</aui-button>
+  <aui-button slot="footer" variant="primary" data-act="add-source">新增並同步</aui-button>
+</aui-modal>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.6A8 8 0 1 1 21 12Z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2Zm0 15a2 2 0 0 0 2 2h13"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.3l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2.2-1.3L14 3h-4l-.4 2.4a7 7 0 0 0-2.2 1.3l-2.3-.9-2 3.4 2 1.5a7 7 0 0 0 0 2.6l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2.2 1.3L10 21h4l.4-2.4a7 7 0 0 0 2.2-1.3l2.3.9 2-3.4-2-1.5A7 7 0 0 0 19 12Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7L9.2 17.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 2.9 8 7 9.5 4.1-1.500 7-5.200 7-9.500V6Z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.600 18.400 7 17M17 7l1.400-1.400"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500Z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.500 4.500"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="2"/><path d="M14.500 4.500v15"/></symbol>
+  </defs>
+</svg>
+
+<script src="vendor/anchor-ui.js"></script>
+<script>
+'use strict';
+const { ToastService, AlertService } = window.AnchorUI;
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ico = (n, cls = '') => `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+
+/* ───────── 假資料（模型名稱為示意，實際以 P0 實測為準） ───────── */
+const MODELS = [
+  { id: 'gemma3:12b', role: 'Chat / Vision', tools: true, vision: true, ctx: 16384, mem: '9.8 GB' },
+  { id: 'qwen2.5:7b', role: 'Chat', tools: true, vision: false, ctx: 16384, mem: '5.4 GB' },
+  { id: 'gemma3:4b', role: 'Chat / Vision', tools: false, vision: true, ctx: 8192, mem: '3.6 GB' },
+];
+/* auto：建立對話時自動建立；created：資料夾是否已由 worker 建立；list：資料夾內的檔案 */
+const WORKSPACES = [
+  { id: 'w1', name: 'devnote-report', auto: false, created: true, list: ['output/db-comparison.md', 'output/2026-11-summary.md', 'uploads/queries.csv', 'drafts/outline.md'], rules: [{ tool: 'write_file', glob: 'output/**' }, { tool: 'edit_file', glob: 'output/**/*.md' }] },
+  { id: 'w2', name: 'agent-platform-docs', auto: false, created: true, list: ['docs/README.md', 'docs/spec.md'], rules: [{ tool: 'edit_file', glob: 'docs/**' }] },
+  { id: 'w3', name: 'scratch', auto: false, created: true, list: ['notes.txt', 'tmp/test.py'], rules: [] },
+  { id: 'w4', name: '20261225-a1b2', auto: true, created: true, list: [], rules: [] },
+  { id: 'w5', name: '20261223-7c4e', auto: true, created: true, list: [], rules: [] },
+];
+const SOURCES = [
+  { id: 's1', name: 'DevNote', type: 'git', uri: 'github.com/mirageapache/DevNote', commit: 'a41c9e2', synced: '今天 09:12', docs: 19, chunks: 412, status: 'synced' },
+  { id: 's2', name: '讀書筆記', type: 'folder', uri: '/sources/reading-notes', commit: '—', synced: '昨天 22:40', docs: 7, chunks: 96, status: 'synced' },
+];
+const CITES = {
+  1: { path: '🗃️資料庫系統/PostgreSQL/pgvector.md', heading: 'pgvector › 索引 › HNSW', category: '🗃️資料庫系統/PostgreSQL', text: 'HNSW 建索引時有兩個參數：<b>m</b>（每個節點的連線數，預設 16）與 <b>ef_construction</b>（建構時的候選清單大小，預設 64）。m 越大召回越高，但索引越大、建立越慢。資料量在十萬筆以下時，預設值通常已足夠。' },
+  2: { path: '🗃️資料庫系統/PostgreSQL/pgvector.md', heading: 'pgvector › 查詢 › ef_search', category: '🗃️資料庫系統/PostgreSQL', text: '查詢時以 <code>SET hnsw.ef_search = 100;</code> 調整搜尋寬度（預設 40）。它不需要重建索引，是最先該調的參數；提高後召回上升、延遲增加。' },
+  3: { path: '🤖AI 應用/RAG/檢索評測.md', heading: '檢索評測 › recall@k', category: '🤖AI 應用/RAG', text: '以固定的「問題 → 應命中文件」評測集量 recall@5。每次調整切塊或索引參數後重跑，與基準值比較，避免憑感覺調參。' },
+};
+const PY = `import pandas as pd
+
+df = pd.read_csv("uploads/queries.csv")
+stats = (
+    df.groupby("category")["duration_ms"]
+      .agg(["count", "mean", "median"])
+      .round(1)
+      .sort_values("mean", ascending=False)
+)
+stats.to_csv("output/query-stats.csv")
+print(stats.to_string())`;
+const REPORT = `# MongoDB 與 PostgreSQL 比較
+
+> 依 DevNote「🗃️資料庫系統」下的 6 個片段整理。
+
+## 資料模型
+- MongoDB：文件模型，schema 彈性，適合欄位常變動的資料。
+- PostgreSQL：關聯模型，另有 jsonb 可存半結構化資料。
+
+## 交易
+- MongoDB：4.0 起支援多文件交易，但成本高於單文件操作。
+- PostgreSQL：完整 ACID，MVCC。
+
+## 索引
+- MongoDB：B-tree、複合、TTL、文字索引。
+- PostgreSQL：B-tree、GIN、GiST、BRIN，另可用 pgvector 做向量檢索。
+`;
+
+const SUMMARY = `# 筆記摘要
+
+> 依知識庫中檢索到的片段整理（demo 的固定內容）。
+
+## 重點
+- pgvector 的 HNSW 索引：資料量在十萬筆以下時，預設參數通常已足夠。
+- 查詢時先調整 hnsw.ef_search，不需要重建索引。
+- 調整切塊或索引參數後，重跑評測集並與基準值比較。
+
+## 來源
+- 🗃️資料庫系統/PostgreSQL/pgvector.md
+- 🤖AI 應用/RAG/檢索評測.md
+`;
+const SUMMARY_HTML = '<ul><li>pgvector 的 HNSW 索引：資料量在十萬筆以下時，預設參數通常已足夠。</li><li>查詢時先調整 <code>hnsw.ef_search</code>，不需要重建索引。</li><li>調整切塊或索引參數後，重跑評測集並與基準值比較。</li></ul>';
+
+const mkToolRun = () => ({
+  status: 'awaiting_approval',
+  steps: [
+    { no: 1, type: 'model_call', name: '模型', sum: '規劃：先查筆記，再讀上傳檔，最後寫報告並統計', dur: '1.8 s', status: 'ok', output: '1. search_notes 找 MongoDB / PostgreSQL 相關片段\n2. read_file 看 uploads/queries.csv 的欄位\n3. write_file 產出 output/db-comparison.md\n4. run_python 用 pandas 統計各類查詢的平均耗時' },
+    { no: 2, type: 'tool_call', name: 'search_notes', level: 'L0', sum: '「MongoDB PostgreSQL 比較 索引 交易」→ 6 個片段', dur: '420 ms', status: 'ok', input: '{ "query": "MongoDB PostgreSQL 比較 索引 交易", "top_k": 6 }', output: '[1] 🗃️資料庫系統/MongoDB/基礎.md › 資料模型\n[2] 🗃️資料庫系統/MongoDB/交易.md › 多文件交易\n[3] 🗃️資料庫系統/PostgreSQL/索引.md › 索引類型\n…（共 6 個片段；另有 2 個已由 Auto Retrieval 放進 prompt，不重複回傳）' },
+    { no: 3, type: 'tool_call', name: 'read_file', level: 'L0', sum: 'uploads/queries.csv（前 20 列）', dur: '35 ms', status: 'ok', input: '{ "path": "uploads/queries.csv", "max_lines": 20 }', output: 'id,category,duration_ms,executed_at\n1,select,12.4,2026-12-01T09:00:11\n2,join,88.1,2026-12-01T09:00:14\n3,aggregate,140.7,2026-12-01T09:00:20\n…（共 4,812 列）' },
+    { no: 4, type: 'tool_call', name: 'write_file', level: 'L1', sum: 'output/db-comparison.md', dur: '18 ms', status: 'ok', allow: 'write_file · output/**', input: '{ "path": "output/db-comparison.md", "content": "# MongoDB 與 PostgreSQL 比較\\n…" }', output: '已寫入 1.2 KB' },
+    { no: 5, type: 'tool_call', name: 'run_python', level: 'L2', sum: '以 pandas 統計各類查詢的平均耗時', dur: '', status: 'pending_approval', input: PY },
+  ],
+  artifacts: [{ path: 'output/db-comparison.md', change: 'created', size: '1.2 KB' }],
+  final: '',
+});
+
+const CONVS = [
+  { id: 'c2', title: '整理資料庫筆記成比較報告', group: '今天', ws: 'w1', ceiling: 'L2', auto: true, model: 'gemma3:12b', messages: [
+    { role: 'user', text: '把 DevNote 裡 MongoDB 和 PostgreSQL 的筆記整理成一份比較報告，放在 output/。另外統計一下我上傳的 queries.csv 裡各類查詢的平均耗時。', atts: [{ name: 'queries.csv', note: '已複製到 uploads/' }] },
+    { role: 'assistant', id: 'a-c2', model: 'gemma3:12b', run: mkToolRun() },
+  ] },
+  { id: 'c1', title: 'pgvector 的 HNSW 參數怎麼選', group: '今天', ws: 'w4', ceiling: 'L1', auto: true, model: 'gemma3:12b', messages: [
+    { role: 'user', text: '我的筆記裡有提到 pgvector 的 HNSW 索引參數要怎麼選嗎？大概 400 多個 chunk 而已。' },
+    { role: 'assistant', id: 'a-c1', model: 'gemma3:12b', cites: [1, 2, 3], meta: '38.2 tokens/s · 6.4 s', html: `<p>有，你的筆記把參數分成「建索引時」和「查詢時」兩組。以 400 多個 chunk 的規模，結論是<strong>全部用預設值就好</strong>。</p>
+<h3>建索引時</h3>
+<ul><li><code>m</code>（預設 16）：每個節點的連線數，越大召回越高，但索引越大、建立越慢。<button class="cite" data-act="cite" data-n="1">1</button></li><li><code>ef_construction</code>（預設 64）：建構時的候選清單大小。十萬筆以下通常不需要調整。<button class="cite" data-act="cite" data-n="1">1</button></li></ul>
+<h3>查詢時</h3>
+<p><code>hnsw.ef_search</code>（預設 40）不需要重建索引，是最先該調的參數。<button class="cite" data-act="cite" data-n="2">2</button></p>
+<pre><code>CREATE INDEX ON kb_chunks USING hnsw (embedding vector_cosine_ops);
+SET hnsw.ef_search = 100;  -- 召回不足時再提高</code></pre>
+<p>筆記另外提醒：調參前先建立評測集量 recall@5，之後每次調整都和基準值比較。<button class="cite" data-act="cite" data-n="3">3</button></p>` },
+  ] },
+  { id: 'c4', title: '修正 README 的安裝範例', group: '本週', ws: 'w2', ceiling: 'L1', auto: true, model: 'qwen2.5:7b', messages: [
+    { role: 'user', text: 'README 裡的安裝指令還是 npm，改成 pnpm。' },
+    { role: 'assistant', id: 'a-c4', model: 'qwen2.5:7b', meta: '44.0 tokens/s · 3.1 s', html: '<p>已把 <code>docs/README.md</code> 中 3 處 <code>npm install</code> 改為 <code>pnpm install</code>。</p>',
+      run: { status: 'done', steps: [
+        { no: 1, type: 'tool_call', name: 'read_file', level: 'L0', sum: 'docs/README.md', dur: '22 ms', status: 'ok', input: '{ "path": "docs/README.md" }', output: '（142 行）' },
+        { no: 2, type: 'tool_call', name: 'edit_file', level: 'L1', sum: 'docs/README.md（3 處取代）', dur: '15 ms', status: 'ok', allow: 'edit_file · docs/**', input: '{ "path": "docs/README.md", "old": "npm install", "new": "pnpm install", "replace_all": true }', output: '已取代 3 處' },
+      ], artifacts: [{ path: 'docs/README.md', change: 'modified', size: '4.8 KB' }] } },
+  ] },
+  { id: 'c3', title: 'Docker 多階段建置的差異', group: '本週', ws: 'w5', ceiling: 'L1', auto: true, model: 'gemma3:12b', messages: [
+    { role: 'user', text: '多階段建置和單階段比，映像檔大小差多少？' },
+    { role: 'assistant', id: 'a-c3', model: 'gemma3:12b', cites: [], meta: '40.1 tokens/s · 2.2 s', html: '<p>差距主要來自「建置工具有沒有被帶進最終映像」。以 Node 專案為例，單階段通常在 1 GB 上下，多階段只複製建置產物到精簡的基底映像後，常見是 150–250 MB。</p>' },
+  ] },
+];
+
+/* /settings 中「新對話」的預設值（spec 6.3：GET / PATCH /api/settings） */
+const SETTINGS = { wsMode: 'auto', wsId: 'w3', ceiling: 'L1' };
+const TOOLS = { L0: ['search_notes', 'list_files', 'read_file'], L1: ['write_file', 'edit_file'], L2: ['run_python', 'shell'] };
+
+const S = { route: 'chat', convId: 'c2', draft: null, wsId: 'w1', panelOpen: {}, running: null, timers: [], open: new Set(['a-c2:5']), draftAtt: null, recording: false, kbQuery: 'pgvector HNSW 參數怎麼選', kbHits: null };
+const ymd = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+const isDefaultWs = (w) => SETTINGS.wsMode === 'fixed' && SETTINGS.wsId === w.id;
+/* 新對話：建立時就綁定 Workspace（依設定自動建立，或使用指定的那一個），不詢問使用者；第一則訊息送出前可改綁 */
+const mkDraft = () => ({ id: null, title: '新對話', ws: SETTINGS.wsMode === 'fixed' && WORKSPACES.some((w) => w.id === SETTINGS.wsId) ? SETTINGS.wsId : 'auto',
+  autoName: `${ymd()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}`, ceiling: SETTINGS.ceiling, auto: true, model: MODELS[0].id, messages: [] });
+const conv = () => CONVS.find((c) => c.id === S.convId);
+const cur = () => conv() || S.draft; // 畫面上的對話：既有的，或尚未送出第一則訊息的新對話
+const wsOf = (c) => c.ws === 'auto' ? (c.autoWs ||= { id: null, name: c.autoName, auto: true, created: false, list: [], rules: [] }) : WORKSPACES.find((w) => w.id === c.ws);
+const wsPath = (w) => `workspace/${w.name}/`;
+const modelOf = (c) => MODELS.find((m) => m.id === c.model);
+const toolsFor = (c) => modelOf(c).tools ? Object.keys(TOOLS).filter((l) => l <= c.ceiling).flatMap((l) => TOOLS[l]) : [];
+const isBusy = (c) => !!c.id && (S.running === c.id || c.messages.at(-1)?.run?.status === 'awaiting_approval');
+const wide = () => matchMedia('(min-width: 1181px)').matches;
+const panelKey = (c) => c.id || 'draft';
+/* 面板預設：寬螢幕上，Workspace 裡已有檔案的對話才展開；單純問答的對話，畫面與一般聊天相同 */
+const panelOpen = (c) => S.panelOpen[panelKey(c)] ?? (wide() && c.messages.length > 0 && wsOf(c).list.length > 0);
+const later = (fn, ms) => { const t = setTimeout(fn, ms); S.timers.push(t); return t; };
+
+/* ───────── Sidebar ───────── */
+function renderSide() {
+  const nav = [['chat', 'chat', '對話', '#/chat'], ['workspaces', 'folder', 'Workspace', '#/workspaces'], ['knowledge', 'book', '知識庫', '#/knowledge'], ['settings', 'gear', '設定', '#/settings']];
+  const groups = [...new Set(CONVS.map((c) => c.group))];
+  $('#side').innerHTML = `
+    <div class="brand"><div class="brand-mark">${ico('spark')}</div><div><div class="brand-name">Agent 平台</div><div class="brand-sub">地端 · 單機</div></div></div>
+    <div class="side-pad"><aui-button variant="primary" full-width data-act="new-conv">${ico('plus')}<span style="margin-left:6px">新對話</span></aui-button></div>
+    <nav class="nav" aria-label="主要導覽">${nav.map(([r, i, t, h]) => `<a href="${h}" ${S.route === r ? 'aria-current="page"' : ''}>${ico(i)}${t}</a>`).join('')}</nav>
+    <div class="convs">${groups.map((g) => `<div class="group-label">${g}</div>${CONVS.filter((c) => c.group === g).map((c) => {
+      const run = c.messages.at(-1)?.run; const st = S.running === c.id ? 'run' : run?.status === 'awaiting_approval' ? 'wait' : '';
+      return `<a class="conv" href="#/chat/${c.id}" ${S.route === 'chat' && S.convId === c.id ? 'aria-current="page"' : ''}>${ico('chat')}<span class="conv-title">${esc(c.title)}</span>${st ? `<span class="dot ${st}" title="${st === 'wait' ? '等待核准' : '執行中'}"></span>` : ''}</a>`;
+    }).join('')}`).join('')}</div>
+    <div class="side-foot">
+      <div class="line"><span class="dot ok"></span>Ollama 已連線<span class="muted" style="margin-left:auto">gemma3:12b 已載入</span></div>
+      <div class="line"><span class="dot ${S.running ? 'run' : ''}"></span>推論閘門 ${S.running ? '1' : '0'} / 1<span style="margin-left:auto"><aui-icon-button size="sm" label="切換深淺色" data-act="theme">${ico(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</aui-icon-button></span></div>
+    </div>`;
+}
+
+/* ───────── 對話頁 ───────── */
+const levelTag = (l) => `<aui-tag size="sm" preserve-case variant="${l === 'L2' ? 'warning' : l === 'L1' ? 'info' : 'neutral'}">${l}</aui-tag>`;
+const stIcon = { ok: 'check', running: 'loader', pending_approval: 'clock', rejected: 'x', failed: 'x', approved: 'check' };
+
+const CODE = {}; // aui-code-view 的內容要以 property 指定：render 時先記下，hydrate 時填入
+const APPROVAL = {
+  run_python: (w) => ({ title: '等待核准：執行程式', label: 'run_python 的程式碼', ok: '核准並執行',
+    desc: `在 sandbox 中執行，只看得到 Workspace <b class="mono">${esc(w.name)}</b>，無網路。L2 工具每次都需要人工核准。` }),
+  write_file: (w, s) => ({ title: '等待核准：寫入檔案', label: `要寫入 ${s.path} 的內容`, ok: '核准並寫入',
+    desc: `要在 Workspace <b class="mono">${esc(w.name)}</b> 寫入 <b class="mono">${esc(s.path)}</b>。這個 Workspace 沒有符合的 Allowlist Rule，所以需要核准。` }),
+};
+
+function renderStep(mid, s, w) {
+  const key = `${mid}:${s.no}`; const pending = s.status === 'pending_approval';
+  const body = pending ? '' : `<div class="step-body">${s.input ? `<div class="io-label">INPUT</div><div class="io">${esc(s.input)}</div>` : ''}${s.output ? `<div class="io-label">OUTPUT</div><div class="io">${esc(s.output)}</div>` : ''}</div>`;
+  let approval = '';
+  if (pending) {
+    const a = APPROVAL[s.name](w, s); CODE[key] = s.code ?? s.input ?? '';
+    approval = `
+    <div class="approval">
+      <h4>${ico('shield')}${a.title}</h4>
+      <p>${a.desc}</p>
+      <aui-code-view label="${esc(a.label)}" data-code="${key}"></aui-code-view>
+      <div class="row wrap">
+        <aui-button variant="primary" size="sm" data-act="approve">${a.ok}</aui-button>
+        <aui-button variant="ghost" size="sm" data-act="reject">拒絕…</aui-button>
+        <span class="muted" style="font-size:var(--text-xs);margin-left:auto">拒絕不會終止 Run，模型會改用其他做法（連續 3 次才終止）</span>
+      </div>
+    </div>`;
+  }
+  const rejected = s.status === 'rejected' ? `<div class="rejected-note">已拒絕${s.reason ? `：${esc(s.reason)}` : ''}（已回饋給模型）</div>` : '';
+  return `<li class="step"><details data-key="${key}" ${S.open.has(key) ? 'open' : ''}>
+    <summary><span class="st ${s.status}">${ico(stIcon[s.status], s.status === 'running' ? 'spin' : '')}</span>
+      <span class="step-name">${esc(s.name)}${s.level ? levelTag(s.level) : ''}</span>
+      <span class="step-sum">${esc(s.sum)}${s.allow ? ` · <span class="muted">符合規則 ${esc(s.allow)}，免核准</span>` : ''}</span>
+      <span class="step-dur">${pending ? '等待核准' : s.status === 'running' ? '執行中…' : esc(s.dur || '')}</span></summary>
+    ${body}</details>${approval}${rejected}</li>`;
+}
+function renderRun(m) {
+  const r = m.run; if (!r || !r.steps.some((s) => s.type === 'tool_call')) return ''; // 模型直接回答時 Run 只有一個 Step，不顯示時間軸
+  const w = wsOf(cur());
+  const label = { awaiting_approval: '等待核准', running: '執行中', done: '已完成', cancelled: '已取消', queued: '排隊中' }[r.status];
+  const variant = { awaiting_approval: 'warning', running: 'info', done: 'success', cancelled: 'neutral', queued: 'neutral' }[r.status];
+  return `<div class="run"><div class="run-head">${ico('spark')}<strong>Run</strong><span>${r.steps.length} 個 Step</span><aui-tag size="sm" preserve-case variant="${variant}" style="margin-left:auto">${label}</aui-tag></div>
+    <ol class="steps">${r.steps.map((s) => renderStep(m.id, s, w)).join('')}</ol></div>`;
+}
+function renderMsg(m) {
+  if (m.role === 'user') return `<div class="msg-user">${esc(m.text)}${m.atts ? `<div class="atts">${m.atts.map((a) => `<span class="att">${ico('file')}<span class="mono">${esc(a.name)}</span><span class="muted">${esc(a.note)}</span></span>`).join('')}</div>` : ''}</div>`;
+  const arts = m.run?.artifacts?.length && m.run.status === 'done' ? `<div class="arts">${m.run.artifacts.map((a) => `<button class="art" data-act="file" data-path="${esc(a.path)}"><span class="art-ic">${ico('file')}</span><span><div class="art-name">${esc(a.path)}</div><div class="art-meta">${a.size} · Artifact</div></span><span class="badge ${a.change === 'created' ? 'new' : 'mod'}">${a.change === 'created' ? '新增' : '修改'}</span></button>`).join('')}</div>` : '';
+  const srcs = m.cites?.length ? `<div class="sources">${m.cites.map((n) => `<button class="src" data-act="cite" data-n="${n}"><b>${n}</b><span>${esc(CITES[n].heading)}</span></button>`).join('')}</div>` : '';
+  const done = !m.streaming && m.html;
+  return `<div class="msg-ai" id="${m.id}">
+    <div class="ai-head"><span class="ai-avatar">${ico('spark')}</span>${esc(m.model)}${m.queued ? ' · 排隊中（前面還有 1 個 Run）' : ''}${m.retrieving ? ' · Auto Retrieval：檢索知識庫中…' : ''}</div>
+    ${renderRun(m)}
+    <div class="md">${m.html || ''}${m.streaming ? '<span class="caret"></span>' : ''}</div>
+    ${m.cancelled ? `<div class="notice">${ico('stop')}已停止</div>` : ''}
+    ${arts}${srcs}
+    ${done ? `<div class="ai-foot"><aui-icon-button size="sm" preset="copy" action="copy" copy-value="（回覆內容）" label="複製"></aui-icon-button><aui-icon-button size="sm" preset="refresh" label="重新生成" data-act="regen"></aui-icon-button>${m.meta ? `<span class="meta">${m.meta}</span>` : ''}</div>` : ''}
+  </div>`;
+}
+
+function modelMenu(current) { // 不支援 tools 的模型仍可選用，只是該次 Run 不提供工具；在選單上標示
+  return `<aui-menu data-menu="model" placement="bottom-start"><button class="chip" slot="trigger">${esc(current)}${ico('chev')}</button>
+    ${MODELS.map((m) => `<button class="menu-item" value="${m.id}"><span class="grow mono">${m.id}</span>${m.tools ? '<aui-tag size="sm" preserve-case variant="brand">tools</aui-tag>' : '<aui-tag size="sm" preserve-case variant="neutral">無工具</aui-tag>'}${m.vision ? '<aui-tag size="sm" preserve-case variant="purple">vision</aui-tag>' : ''}</button>`).join('')}
+  </aui-menu>`;
+}
+function composer(busy, placeholder) {
+  const att = S.draftAtt ? `<div class="row"><span class="att">${ico('file')}<span class="mono">${esc(S.draftAtt.name)}</span><span class="muted">${S.draftAtt.status === 'pending' ? '解析中…' : '已解析 · 1.2k tokens'}</span>${S.draftAtt.status === 'pending' ? ico('loader', 'spin') : ''}<aui-icon-button size="sm" preset="close" label="移除附件" data-act="att-remove"></aui-icon-button></span></div>` : '';
+  const right = busy
+    ? `<aui-button variant="danger" size="sm" data-act="stop">${ico('stop')}<span style="margin-left:4px">停止</span></aui-button>`
+    : `<aui-icon-button label="${S.recording ? '停止錄音' : '語音輸入'}" variant="${S.recording ? 'danger' : 'ghost'}" data-act="mic">${ico(S.recording ? 'stop' : 'mic')}</aui-icon-button>
+       <aui-icon-button label="送出" variant="primary" data-act="send" ${S.draftAtt?.status === 'pending' ? 'disabled' : ''}>${ico('send')}</aui-icon-button>`;
+  return `<div class="composer">${att}
+      <label class="sr" for="input">訊息</label>
+      <textarea id="input" rows="1" placeholder="${busy ? 'Run 進行中，完成或停止後才能送出下一則訊息' : placeholder}" ${busy ? 'disabled' : ''}></textarea>
+      <div class="composer-bar">
+        <aui-icon-button label="加入圖片或文件" data-act="attach" ${busy ? 'disabled' : ''}>${ico('clip')}</aui-icon-button>
+        ${S.recording ? `<span class="rec"><i></i>錄音中 <span id="rec-t">0:00</span> / 2:00</span>` : ''}
+        <span class="grow"></span>${right}
+      </div></div>`;
+}
+
+function treeFor(c, w) {
+  if (!w.created) return '<p class="set-note">資料夾尚未建立：這個對話的第一個 Run 開始時，由 worker 建立。</p>';
+  if (!w.list.length) return '<p class="set-note">尚無檔案。模型寫入的檔案與你上傳的檔案會出現在這裡。</p>';
+  const arts = c.messages.flatMap((m) => m.run?.artifacts || []);
+  const badge = (p) => { const a = arts.find((x) => x.path === p); return a ? `<span class="badge ${a.change === 'created' ? 'new' : 'mod'}">${a.change === 'created' ? '新增' : '修改'}</span>` : ''; };
+  const f = (p) => `<li><button class="node" data-act="file" data-path="${esc(p)}">${ico('file')}${esc(p.split('/').pop())}${badge(p)}</button></li>`;
+  const dirs = {}; const root = [];
+  w.list.forEach((p) => { const i = p.indexOf('/'); if (i < 0) root.push(p); else (dirs[p.slice(0, i)] ||= []).push(p); });
+  return `<ul class="tree">${Object.entries(dirs).map(([n, ps]) => `<li><span class="node dir">${ico('folder')}${esc(n)}/</span><ul>${ps.map(f).join('')}</ul></li>`).join('')}${root.map(f).join('')}</ul>`;
+}
+const AUTO_TAG = '<aui-tag size="sm" preserve-case variant="neutral">自動建立</aui-tag>';
+const wsOptions = (sel) => {
+  const o = (w) => `<option value="${w.id}" ${w.id === sel ? 'selected' : ''}>${esc(w.name)}</option>`;
+  const man = WORKSPACES.filter((w) => !w.auto); const auto = WORKSPACES.filter((w) => w.auto);
+  return `${man.length ? `<optgroup label="手動建立">${man.map(o).join('')}</optgroup>` : ''}${auto.length ? `<optgroup label="自動建立">${auto.map(o).join('')}</optgroup>` : ''}`;
+};
+const LEVEL_NOTE = { L0: '唯讀：模型只能查筆記與讀檔。', L1: '寫入前需要你核准，符合 Allowlist Rule 的免核准。', L2: '執行程式每次都需要你核准，不能列入 Allowlist Rule。' };
+
+/* 對話設定：Workspace 名稱與資料夾路徑、第一則訊息前可改綁、Permission Ceiling、Auto Retrieval 開關，以及檔案樹 */
+function renderPanel(c, w) {
+  const locked = c.messages.length > 0; const md = modelOf(c); const path = wsPath(w);
+  const others = CONVS.filter((x) => x.ws === w.id && x !== c).length;
+  const bind = locked
+    ? `<p class="set-note">${ico('lock')}第一則訊息送出後已鎖定：歷史訊息中的路徑都相對於這個資料夾。</p>`
+    : `<label class="lbl">改綁既有的 Workspace<select class="sel" name="workspace" data-sel="ws">${SETTINGS.wsMode === 'auto' ? `<option value="auto" ${c.ws === 'auto' ? 'selected' : ''}>${esc(c.autoName)}（自動建立）</option>` : ''}${wsOptions(c.ws)}</select></label>
+       <p class="set-note">第一則訊息送出前可以更換，之後鎖定。</p>`;
+  return `<aside class="panel" id="conv-panel" aria-label="對話設定">
+    <div class="panel-head"><h2 class="grow">對話設定</h2><aui-icon-button size="sm" preset="close" label="關閉對話設定" data-act="panel"></aui-icon-button></div>
+    <div class="panel-body">
+      <section class="set"><h3>Workspace</h3>
+        <div class="row"><span class="ws-name grow">${ico('folder')}<span>${esc(w.name)}</span></span>${w.auto ? AUTO_TAG : ''}</div>
+        <div class="path"><span class="mono">${esc(path)}</span><aui-icon-button size="sm" preset="copy" action="copy" copy-value="${esc(path)}" label="複製資料夾路徑"></aui-icon-button></div>
+        ${bind}
+        ${others ? `<p class="set-note">共用中：另有 ${others} 個對話綁定這個 Workspace。</p>` : ''}
+      </section>
+      <section class="set"><h3>Permission Ceiling</h3>
+        <aui-segmented data-seg="ceiling" label="Permission Ceiling" value="${c.ceiling}" style="--aui-segmented-min-width:0"></aui-segmented>
+        <p class="set-note">${LEVEL_NOTE[c.ceiling]}下一個 Run 生效。</p>
+        <p class="set-note">${md.tools ? `提供給模型的工具：<span class="mono">${toolsFor(c).join(', ')}</span>` : `${ico('info')}<span class="mono">${esc(md.id)}</span> 不支援 tools，Run 不會提供任何工具。`}</p>
+      </section>
+      <section class="set"><div class="row"><h3 class="grow">Auto Retrieval</h3><label class="switch"><input type="checkbox" name="auto-retrieval" data-act="auto" aria-label="Auto Retrieval" ${c.auto ? 'checked' : ''}></label></div>
+        <p class="set-note">每個 Run 開始前自動檢索知識庫一次。模型也可以用 <span class="mono">search_notes</span> 追加查詢。</p>
+      </section>
+      <section class="set"><h3>檔案</h3>${treeFor(c, w)}</section>
+      <section class="set"><div class="row"><h3 class="grow">Allowlist Rule</h3>${w.id ? `<aui-button variant="ghost" size="sm" data-act="goto-ws" data-ws="${w.id}">管理</aui-button>` : ''}</div>
+        ${w.rules.map((r) => `<div class="rule">${ico('check')}<span class="mono">${esc(r.tool)}</span><span class="mono muted">${esc(r.glob)}</span></div>`).join('') || '<p class="set-note">尚無規則：每次寫入都需要核准。</p>'}
+      </section>
+      ${c.id ? `<section class="set"><div><aui-button variant="ghost" size="sm" data-act="del-conv">${ico('trash')}<span style="margin-left:6px">刪除對話</span></aui-button></div></section>` : ''}
+    </div></aside>`;
+}
+
+const PLACEHOLDER = '問點什麼，或交代一件工作…';
+const hintRow = (c) => `<div class="hint"><span>${modelOf(c).tools ? `工具上限 ${c.ceiling}` : `${esc(c.model)} 不支援 tools，不提供工具`} · Auto Retrieval ${c.auto ? '開啟' : '關閉'}</span><span><aui-kbd size="sm">Enter</aui-kbd> 送出 · <aui-kbd size="sm">Shift</aui-kbd> + <aui-kbd size="sm">Enter</aui-kbd> 換行</span></div>`;
+
+function renderChat() {
+  const c = cur() || (S.draft = mkDraft()); const w = wsOf(c); const open = panelOpen(c);
+  const top = `<div class="topbar">
+      <aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button>
+      <h1 class="grow">${esc(c.title)}</h1>
+      ${modelMenu(c.model)}
+      <button class="chip" data-act="panel" aria-expanded="${open}" aria-controls="conv-panel">${ico('panel')}對話設定${modelOf(c).tools ? levelTag(c.ceiling) : '<aui-tag size="sm" preserve-case variant="neutral">無工具</aui-tag>'}</button>
+    </div>`;
+  /* 新對話不詢問模式或 Workspace：只有輸入框。要不要使用工具由模型判斷 */
+  const body = c.messages.length
+    ? `<div class="thread" id="thread"><div class="thread-in">${c.messages.map(renderMsg).join('')}</div></div>
+      <div class="composer-wrap">${composer(isBusy(c), PLACEHOLDER)}${hintRow(c)}</div>`
+    : `<div class="empty"><div class="empty-in">
+        <h2>今天要做什麼？</h2>
+        <p class="empty-sub">直接提問，或交代一件要動手的工作。要不要使用工具由模型判斷，不需要切換模式。</p>
+        <div>${composer(false, PLACEHOLDER)}${hintRow(c)}</div>
+        <div class="suggest">${[['我的筆記裡怎麼說 pgvector 的 HNSW 參數？', '單純提問：模型直接回答'], ['把 PostgreSQL 的筆記整理成摘要，存成檔案', '需要動手：模型自行使用工具，寫入前需核准']]
+          .map(([t, s]) => `<button data-act="suggest" data-text="${esc(t)}"><span>${t}</span><small>${s}</small></button>`).join('')}</div>
+      </div></div>`;
+  return `${top}<div class="chat"><div class="chat-col">${body}</div>${open ? `<div class="scrim" data-act="panel"></div>${renderPanel(c, w)}` : ''}</div>`;
+}
+
+/* ───────── Workspace 頁 ───────── */
+function renderWorkspaces() {
+  const list = [...WORKSPACES].sort((a, b) => a.auto - b.auto); // 手動建立的排在前面
+  const w = WORKSPACES.find((x) => x.id === S.wsId) || list[0];
+  const head = `<div class="topbar"><aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button><h1 class="grow">Workspace</h1></div>
+  <div class="page"><div class="page-in">
+    <div class="page-head"><div class="grow"><h1>Workspace</h1><p>agent 唯一能讀寫檔案的範圍。每個對話都綁定一個：預設在建立對話時自動建立，也可以手動新增，讓多個對話共用。</p></div><aui-button variant="primary" data-act="new-ws">${ico('plus')}<span style="margin-left:6px">新增 Workspace</span></aui-button></div>`;
+  if (!w) return `${head}<p class="muted">尚無 Workspace。建立新對話時會自動建立一個。</p></div></div>`;
+  const bound = CONVS.filter((c) => c.ws === w.id);
+  return `${head}
+    <div class="split">
+      <div class="ws-list">${list.map((x) => `<a class="ws-item" href="#/workspaces/${x.id}" aria-current="${x.id === w.id}"><span class="row"><strong class="grow">${esc(x.name)}</strong>${x.auto ? AUTO_TAG : ''}</span><span class="mono muted">${esc(wsPath(x))}</span><span class="sec" style="font-size:var(--text-xs)">${x.list.length} 個檔案 · ${CONVS.filter((c) => c.ws === x.id).length} 個對話 · ${x.rules.length} 條規則</span></a>`).join('')}</div>
+      <div style="display:grid;gap:20px">
+        <section class="card"><div class="card-head"><div class="grow"><h2>${esc(w.name)}</h2><p class="mono">${esc(wsPath(w))}</p></div><aui-button variant="danger" size="sm" data-act="del-ws">刪除</aui-button></div>
+          <div class="card-body"><dl class="kv">
+            <dt>綁定的對話</dt><dd>${bound.map((c) => `<a href="#/chat/${c.id}" style="color:var(--color-link)">${esc(c.title)}</a>`).join('、') || '<span class="muted">無</span>'}</dd>
+            <dt>建立方式</dt><dd>${w.auto ? '建立對話時自動建立' : '手動建立'}${isDefaultWs(w) ? '；目前是新對話預設綁定的 Workspace' : ''}</dd>
+            <dt>資料夾</dt><dd>${w.created ? `${w.list.length} 個檔案` : '尚未建立（綁定它的對話第一個 Run 開始時，由 worker 建立）'}</dd>
+            <dt>sandbox</dt><dd>L2 執行時只掛載這個資料夾，無網路</dd></dl></div></section>
+        <section class="card"><div class="card-head"><div class="grow"><h2>Allowlist Rule</h2><p>符合規則的 L1 工具呼叫免核准。L2 永遠需要核准。</p></div><aui-button variant="ghost" size="sm" data-act="open-rule">${ico('plus')}<span style="margin-left:4px">新增規則</span></aui-button></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>工具</th><th>等級</th><th>路徑 glob</th><th><span class="sr">操作</span></th></tr></thead><tbody>
+            ${w.rules.map((r, i) => `<tr><td class="mono">${esc(r.tool)}</td><td>${levelTag('L1')}</td><td class="mono">${esc(r.glob)}</td><td class="num"><aui-icon-button size="sm" color="danger" label="刪除規則" data-act="del-rule" data-i="${i}">${ico('trash')}</aui-icon-button></td></tr>`).join('') || `<tr><td colspan="4" class="muted" style="text-align:center;padding:28px">尚無規則：所有寫入都需要核准</td></tr>`}
+          </tbody></table></div></section>
+      </div>
+    </div>
+  </div></div>`;
+}
+
+/* ───────── 知識庫頁 ───────── */
+function kbSearch(q) {
+  const en = [...new Set((q.match(/[A-Za-z0-9_@.-]+/g) || []).map((t) => t.toLowerCase()))];
+  const zh = q.replace(/[A-Za-z0-9_@.\-\s，。？！、]+/g, ' ').replace(/如何|什麼|怎麼|的|嗎|要|有/g, ' ').split(/\s+/).filter(Boolean);
+  const bi = [...new Set(zh.flatMap((s) => s.length < 2 ? [] : Array.from({ length: s.length - 1 }, (_, i) => s.slice(i, i + 2))))];
+  return { en, bi, hits: [
+    { path: '🗃️資料庫系統/PostgreSQL/pgvector.md', head: 'pgvector › 索引 › HNSW', text: 'HNSW 建索引時有兩個<mark>參數</mark>：m 與 ef_construction。資料量在十萬筆以下時，預設值通常已足夠。', v: 1, k: 1, rrf: 0.0328 },
+    { path: '🗃️資料庫系統/PostgreSQL/pgvector.md', head: 'pgvector › 查詢 › ef_search', text: '查詢時以 SET <mark>hnsw</mark>.ef_search 調整搜尋寬度，不需要重建索引，是最先該調的<mark>參數</mark>。', v: 2, k: 3, rrf: 0.0320 },
+    { path: '🤖AI 應用/RAG/向量資料庫比較.md', head: '向量資料庫比較 › pgvector', text: '<mark>pgvector</mark> 支援 IVFFlat 與 <mark>HNSW</mark> 兩種索引，後者不需要訓練步驟。', v: 4, k: 2, rrf: 0.0318 },
+    { path: '🤖AI 應用/RAG/檢索評測.md', head: '檢索評測 › recall@k', text: '每次調整切塊或索引<mark>參數</mark>後重跑評測集，與基準值比較。', v: 3, k: 9, rrf: 0.0304 },
+  ] };
+}
+function renderKnowledge() {
+  const h = S.kbHits;
+  return `<div class="topbar"><aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button><h1 class="grow">知識庫</h1></div>
+  <div class="page"><div class="page-in">
+    <div class="page-head"><div class="grow"><h1>知識庫</h1><p>所有 Knowledge Source 的集合。每個 Run 開始前會自動檢索一次（Auto Retrieval，可在對話設定中關閉）；模型也可以用 <span class="mono">search_notes</span> 追加查詢。</p></div><aui-button variant="primary" data-act="open-source">${ico('plus')}<span style="margin-left:6px">新增 Source</span></aui-button></div>
+    <dl class="stats">
+      <div class="stat"><dt>Knowledge Source</dt><dd>${SOURCES.length}</dd></div>
+      <div class="stat"><dt>筆記</dt><dd>${SOURCES.reduce((a, s) => a + s.docs, 0)}</dd></div>
+      <div class="stat"><dt>片段</dt><dd>${SOURCES.reduce((a, s) => a + s.chunks, 0)}</dd></div>
+      <div class="stat"><dt>Embedding Model</dt><dd style="font-size:var(--text-base)" class="mono">bge-m3<small>1024 維</small></dd></div>
+      <div class="stat"><dt>recall@5（評測集 24 題）</dt><dd>0.83<small>基準 0.79</small></dd></div>
+    </dl>
+    <section class="card"><div class="card-head"><h2 class="grow">Knowledge Source</h2></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>名稱</th><th>類型</th><th>來源</th><th class="num">筆記</th><th class="num">片段</th><th>上次同步</th><th>狀態</th><th><span class="sr">操作</span></th></tr></thead><tbody>
+      ${SOURCES.map((s) => `<tr><td><strong style="font-weight:600">${esc(s.name)}</strong></td><td><aui-tag size="sm" preserve-case variant="neutral">${s.type}</aui-tag></td><td class="mono">${esc(s.uri)}${s.commit !== '—' ? ` <span class="muted">@${s.commit}</span>` : ''}</td><td class="num">${s.docs}</td><td class="num">${s.chunks}</td><td class="sec">${s.synced}</td><td><aui-tag size="sm" preserve-case variant="${s.status === 'synced' ? 'success' : 'info'}">${s.status === 'synced' ? '已同步' : '同步中'}</aui-tag></td><td class="num"><aui-icon-button size="sm" preset="refresh" label="同步 ${esc(s.name)}" data-act="sync" data-id="${s.id}" ${s.status === 'syncing' ? 'loading' : ''}></aui-icon-button></td></tr>`).join('')}
+      </tbody></table></div></section>
+    <section class="card"><div class="card-head"><div class="grow"><h2>檢索測試</h2><p>向量 top 20 與關鍵字 top 20，以 RRF 合併後取前幾名</p></div></div>
+      <div class="card-body"><form class="row" data-form="kb"><aui-field label="查詢"><aui-input class="grow" id="kb-q" placeholder="輸入一個問題" value="${esc(S.kbQuery)}"></aui-input></aui-field><aui-button variant="primary" type="submit" style="align-self:flex-end">${ico('search')}<span style="margin-left:6px">檢索</span></aui-button></form></div>
+      ${h ? `<div class="terms" style="border-top:1px solid var(--color-border)">查詢詞　${h.en.map((t) => `<aui-tag size="sm" preserve-case variant="brand">${esc(t)} ×2</aui-tag>`).join('')}${h.bi.map((t) => `<aui-tag size="sm" preserve-case variant="neutral">${esc(t)} ×1</aui-tag>`).join('')}</div>
+        ${h.hits.map((x, i) => `<div class="hit"><div class="row wrap"><span class="hit-path">${i + 1}. ${esc(x.head)}</span><span class="grow"></span><span class="mono muted">向量 #${x.v} · 關鍵字 #${x.k} · RRF ${x.rrf.toFixed(4)}</span></div><div class="mono muted">${esc(x.path)}</div><div class="hit-text">${x.text}</div></div>`).join('')}` : ''}
+    </section>
+  </div></div>`;
+}
+
+/* ───────── 設定頁 ───────── */
+const WS_MODE_NOTE = { auto: '每個新對話各有一個資料夾，名稱為建立日期加短碼（例如 20261225-a1b2）。', fixed: '之後的新對話都綁定同一個 Workspace，檔案放在同一個資料夾。' };
+function renderSettings() {
+  const fixed = SETTINGS.wsMode === 'fixed';
+  return `<div class="topbar"><aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button><h1 class="grow">設定</h1></div>
+  <div class="page"><div class="page-in" style="max-width:860px">
+    <div class="page-head"><div><h1>設定</h1><p>模型、新對話的預設值、推論參數與 Run 的限制</p></div></div>
+    <section class="card"><div class="card-head"><div class="grow"><h2>模型</h2><p>清單與能力標記來自設定檔；不支援 tools 的模型仍可選用，該次 Run 不提供工具</p></div><aui-tag preserve-case variant="success" size="sm">Ollama 已連線</aui-tag></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>模型</th><th>角色</th><th>能力</th><th class="num">num_ctx</th><th class="num">記憶體</th></tr></thead><tbody>
+      ${MODELS.map((m) => `<tr><td class="mono">${m.id}</td><td class="sec">${m.role}</td><td><span class="row">${m.tools ? '<aui-tag size="sm" preserve-case variant="brand">tools</aui-tag>' : ''}${m.vision ? '<aui-tag size="sm" preserve-case variant="purple">vision</aui-tag>' : ''}</span></td><td class="num">${m.ctx.toLocaleString()}</td><td class="num">${m.mem}</td></tr>`).join('')}
+      <tr><td class="mono">bge-m3</td><td class="sec">Embedding（全系統唯一）</td><td><span class="muted">1024 維</span></td><td class="num">8,192</td><td class="num">1.2 GB</td></tr>
+      <tr><td class="mono">whisper large-v3-turbo</td><td class="sec">STT（whisper-server，常駐）</td><td><span class="muted">中英混合</span></td><td class="num">—</td><td class="num">1.6 GB</td></tr>
+      </tbody></table></div></section>
+    <section class="card"><div class="card-head"><div><h2>新對話</h2><p>建立對話時不會詢問，直接套用這裡的預設值；之後可以在對話設定中查看與調整</p></div></div><div class="card-body form">
+      <aui-field label="新對話的 Workspace" description="${WS_MODE_NOTE[SETTINGS.wsMode]}"><div><aui-segmented data-seg="def-ws" value="${SETTINGS.wsMode}"></aui-segmented></div></aui-field>
+      <label class="lbl" id="def-ws-pick" style="max-width:320px" ${fixed ? '' : 'hidden'}>指定的 Workspace<select class="sel" name="default-workspace" data-sel="def-ws-id">${wsOptions(SETTINGS.wsId)}</select></label>
+      <aui-field label="預設 Permission Ceiling" description="暫定 L1：查詢、讀檔與寫檔的工具會提供給模型，寫入仍需核准；待 P0 的工具判斷實測後定案。L2（執行程式）只能在個別對話的設定中調高。"><div><aui-segmented data-seg="def-ceiling" value="${SETTINGS.ceiling}"></aui-segmented></div></aui-field>
+    </div></section>
+    <section class="card"><div class="card-head"><h2>推論</h2></div><div class="card-body form">
+      <div class="form-grid">
+        <label class="range">temperature <span class="muted" id="temp-v">0.7</span><input type="range" name="temperature" min="0" max="1.5" step="0.1" value="0.7" data-range="temp-v"></label>
+        <aui-field label="同時推論數（推論閘門）"><aui-segmented data-seg="gate" value="1"></aui-segmented></aui-field>
+        <aui-field label="KEEP_ALIVE" description="閒置多久後卸載模型"><aui-input value="10m"></aui-input></aui-field>
+      </div>
+      <aui-field label="System prompt"><aui-input multiline rows="4" value="你是一個在使用者本機執行的助理。以繁體中文回答，技術名詞保留英文。能直接回答就不要呼叫工具。引用知識庫內容時標上來源編號。"></aui-input></aui-field>
+    </div></section>
+    <section class="card"><div class="card-head"><div><h2>Run 的限制</h2><p>以下皆為初值</p></div></div><div class="card-body form-grid">
+      <aui-field label="最大 Step 數"><aui-input type="number" value="20"></aui-input></aui-field>
+      <aui-field label="總時間上限（分鐘）"><aui-input type="number" value="15"></aui-input></aui-field>
+      <aui-field label="連續拒絕上限" description="同一個 Run 連續被拒絕幾次後終止"><aui-input type="number" value="3"></aui-input></aui-field>
+      <aui-field label="未送出附件保留（小時）"><aui-input type="number" value="24"></aui-input></aui-field>
+    </div></section>
+    <section class="card"><div class="card-head"><h2>外觀</h2></div><div class="card-body"><aui-field label="主題"><aui-segmented data-seg="theme" value="${document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'}"></aui-segmented></aui-field></div></section>
+    <div class="row"><span class="grow"></span><aui-button variant="ghost">還原</aui-button><aui-button variant="primary" data-act="save">儲存設定</aui-button></div>
+  </div></div>`;
+}
+
+/* ───────── render / hydrate ───────── */
+const LEVELS = [['L0', 'L0 唯讀'], ['L1', 'L1 寫入'], ['L2', 'L2 執行']];
+const SEG = {
+  ceiling: LEVELS, 'def-ceiling': LEVELS.slice(0, 2), 'def-ws': [['auto', '每個對話自動建立'], ['fixed', '指定既有的 Workspace']],
+  gate: [['1', '1'], ['2', '2']], theme: [['light', '淺色'], ['dark', '深色']],
+};
+const opts = (a) => a.map(([value, label]) => ({ value, label }));
+const hydrateSeg = (root = document) => root.querySelectorAll('aui-segmented[data-seg]').forEach((el) => { el.options = opts(SEG[el.dataset.seg]); });
+const hydrateCode = () => document.querySelectorAll('aui-code-view[data-code]').forEach((el) => { el.code = CODE[el.dataset.code] ?? ''; });
+function hydrate() {
+  hydrateSeg(); hydrateCode();
+  const ta = $('#input'); if (ta) { ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }); }
+  const th = $('#thread'); if (th) th.scrollTop = th.scrollHeight;
+}
+function render() {
+  renderSide();
+  $('#main').innerHTML = { chat: renderChat, workspaces: renderWorkspaces, knowledge: renderKnowledge, settings: renderSettings }[S.route]();
+  hydrate();
+}
+function renderKeep() { // 重畫但保留輸入框內容（調整對話設定時用）
+  const v = $('#input')?.value; render();
+  const ta = $('#input'); if (ta && v) { ta.value = v; ta.dispatchEvent(new Event('input')); }
+}
+function refreshPanel() { // Run 進行中寫入新檔案時，只重畫面板
+  const p = $('#conv-panel'); const c = cur(); if (!p || !c) return;
+  const top = $('.panel-body', p).scrollTop;
+  p.outerHTML = renderPanel(c, wsOf(c)); hydrateSeg($('#conv-panel')); $('#conv-panel .panel-body').scrollTop = top;
+}
+function rerenderThread() { // 只重畫訊息區，保留輸入框內容
+  const c = conv(); const th = $('#thread'); if (!c || !th) return render();
+  const stick = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
+  $('.thread-in', th).innerHTML = c.messages.map(renderMsg).join('');
+  hydrateCode(); refreshPanel();
+  if (stick) th.scrollTop = th.scrollHeight;
+  renderSide();
+}
+
+/* ───────── 模擬 Run ───────── */
+function stream(m, html, done) {
+  const parts = html.split(/(<[^>]+>)/).flatMap((p) => p.startsWith('<') ? [p] : (p.match(/.{1,3}/gs) || []));
+  m.html = ''; m.streaming = true; let i = 0;
+  const tick = () => {
+    for (let k = 0; k < 2 && i < parts.length; k++) m.html += parts[i++];
+    const el = $(`#${m.id} .md`); if (el) { el.innerHTML = m.html + '<span class="caret"></span>'; const th = $('#thread'); if (th && th.scrollHeight - th.scrollTop - th.clientHeight < 120) th.scrollTop = th.scrollHeight; }
+    if (i < parts.length) later(tick, 28); else { m.streaming = false; done?.(); }
+  };
+  tick();
+}
+function finishRun(c) { S.running = null; S.timers = []; render(); }
+
+/* demo 以關鍵字模擬「模型判斷要不要用工具」：交代要產出檔案的工作時走工具流程，其餘直接回答 */
+const WANTS_TOOLS = /整理|摘要|報告|存成|存檔|寫入|寫成|產出|輸出|檔案|output/i;
+const globMatch = (g, p) => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/?|\*|\?/g, (t) => ({ '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*', '?': '[^/]' }[t])) + '$').test(p);
+const uniquePath = (w, p) => { // 檔名重複時加上序號
+  if (!w.list.includes(p)) return p;
+  const dot = p.lastIndexOf('.'); const [base, ext] = dot > p.lastIndexOf('/') ? [p.slice(0, dot), p.slice(dot)] : [p, ''];
+  let i = 2; while (w.list.includes(`${base}-${i}${ext}`)) i++;
+  return `${base}-${i}${ext}`;
+};
+const REPLY_L0 = `<p>依筆記整理的重點如下：</p>${SUMMARY_HTML}<p>這是 demo 的固定回覆。目前的 Permission Ceiling 是 L0，模型拿不到寫檔工具，所以摘要直接寫在回覆裡。要存成檔案的話，請在對話設定把上限調到 L1。</p>`;
+const REJECT_WRITE = `<p>了解，我不寫入檔案，摘要直接放在這裡：</p>${SUMMARY_HTML}<p>之後想存成檔案的話，再跟我說一聲，我會重新送出核准。</p>`;
+const directReply = (c, md) => `<p>這是 demo 的固定回覆。${md.tools ? '模型判斷這個問題可以直接回答，所以 Run 只有一個 Step，畫面上不會出現時間軸。' : `<code>${esc(md.id)}</code> 不支援 tools，這個 Run 沒有提供工具定義，模型只能直接回答。`}</p><p>${c.auto ? 'Auto Retrieval 開啟，Run 開始前先檢索了知識庫，回答中以編號標示來源<button class="cite" data-act="cite" data-n="1">1</button>，下方的來源晶片可以點開看原文。<button class="cite" data-act="cite" data-n="3">3</button>' : 'Auto Retrieval 已關閉，所以這次沒有檢索知識庫。'}</p><p>回覆是逐 token 串流的；串流期間輸入區只會留下「停止」。想看模型自行使用工具的情況，可以交代一件要產出檔案的工作，例如「把 PostgreSQL 的筆記整理成摘要，存成檔案」（demo 以關鍵字模擬模型的判斷）。</p>`;
+
+/* 模型決定使用工具的 Run：查筆記 → 寫檔。寫檔是 L1，Workspace 沒有符合的 Allowlist Rule 時停下來等核准 */
+function toolRun(c, m, text) {
+  const w = wsOf(c); const canWrite = c.ceiling >= 'L1';
+  const q = text.replace(/[，。？！、,.?!\s]+/g, ' ').trim().slice(0, 20);
+  m.run = { status: 'running', artifacts: [], steps: [
+    { no: 1, type: 'model_call', name: '模型', sum: canWrite ? '判斷需要工具：先查筆記，再把摘要寫成檔案' : '判斷需要工具：查筆記後直接在回覆中整理', dur: '1.6 s', status: 'ok',
+      output: canWrite ? '1. search_notes 找相關片段\n2. write_file 把摘要寫入 output/' : '1. search_notes 找相關片段\n（工具上限是 L0，沒有寫檔工具，摘要直接寫在回覆裡）' },
+    { no: 2, type: 'tool_call', name: 'search_notes', level: 'L0', sum: `「${q}」`, dur: '', status: 'running', input: `{ "query": "${q}", "top_k": 6 }` },
+  ] };
+  rerenderThread();
+  later(() => {
+    const s = m.run.steps[1]; s.status = 'ok'; s.dur = '380 ms'; s.sum += ' → 3 個片段';
+    s.output = '[1] 🗃️資料庫系統/PostgreSQL/pgvector.md › 索引 › HNSW\n[2] 🗃️資料庫系統/PostgreSQL/pgvector.md › 查詢 › ef_search\n[3] 🤖AI 應用/RAG/檢索評測.md › recall@k' + (c.auto ? '\n（另有 2 個片段已由 Auto Retrieval 放進 prompt，不重複回傳）' : '');
+    if (!canWrite) {
+      m.run.steps.push({ no: 3, type: 'model_call', name: '模型', sum: '整理結果', dur: '', status: 'running' }); rerenderThread();
+      return later(() => stream(m, REPLY_L0, () => { const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '3.8 s'; m.run.status = 'done'; m.meta = '37.9 tokens/s · 共 5.9 s'; finishRun(c); }), 600);
+    }
+    const path = uniquePath(w, 'output/summary.md');
+    const rule = w.rules.find((r) => r.tool === 'write_file' && globMatch(r.glob, path));
+    const step = { no: 3, type: 'tool_call', name: 'write_file', level: 'L1', sum: path, path, code: SUMMARY, dur: '', status: rule ? 'running' : 'pending_approval', input: `{ "path": "${path}", "content": "# 筆記摘要\\n…" }` };
+    m.run.steps.push(step);
+    if (rule) { step.allow = `${rule.tool} · ${rule.glob}`; rerenderThread(); return later(() => finishWrite(c, m), 500); }
+    m.run.status = 'awaiting_approval'; S.running = null; S.timers = []; render(); // 等待核准：結束目前的工作，不佔用推論閘門
+  }, 800);
+}
+function finishWrite(c, m) { // write_file 已核准（或符合 Allowlist Rule）：寫入並記為 Artifact，模型再整理回覆
+  const s = m.run.steps.at(-1);
+  s.status = 'ok'; s.dur = '16 ms'; s.output = '已寫入 0.6 KB'; wsOf(c).list.push(s.path); m.run.artifacts.push({ path: s.path, change: 'created', size: '0.6 KB' });
+  m.run.steps.push({ no: s.no + 1, type: 'model_call', name: '模型', sum: '整理結果', dur: '', status: 'running' }); rerenderThread();
+  later(() => stream(m, `<p>摘要已寫入 <code>${esc(s.path)}</code>，整理了 3 個重點並附上來源筆記。</p><p>這是 demo 的固定回覆。這個 Run 由模型自行決定使用工具：先用 <code>search_notes</code> 查筆記，再用 <code>write_file</code> 寫檔。${s.allow ? '寫入的路徑符合 Allowlist Rule，所以沒有停下來等核准。' : '這個 Workspace 沒有符合的 Allowlist Rule，所以寫入前先停下來等你核准。'}</p>`, () => {
+    const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '2.4 s'; m.run.status = 'done'; m.meta = '38.1 tokens/s · 共 4.7 s';
+    finishRun(c); ToastService.success('產生了 1 個 Artifact', { title: 'Run 完成' });
+  }), 600);
+}
+
+function approve() {
+  const c = conv(); const m = c.messages.at(-1); const s = m.run.steps.at(-1);
+  if (s.status !== 'pending_approval') return; // 重複送出的核准，不會讓同一個工具呼叫執行兩次
+  S.running = c.id; m.run.status = 'running'; s.status = 'running'; S.open.delete(`${m.id}:${s.no}`); rerenderThread(); renderMainChrome();
+  if (s.name === 'write_file') return later(() => finishWrite(c, m), 500);
+  later(() => {
+    wsOf(c).list.push('output/query-stats.csv'); m.run.artifacts.push({ path: 'output/query-stats.csv', change: 'created', size: '212 B' });
+    s.status = 'ok'; s.dur = '1.4 s'; s.output = '           count   mean  median\ncategory\naggregate    612  142.3   128.0\njoin        1104   86.7    74.5\nupdate       728   31.2    22.1\nselect      2368   11.9     9.3';
+    m.run.steps.push({ no: 6, type: 'model_call', name: '模型', sum: '整理結果', dur: '', status: 'running' }); rerenderThread();
+    later(() => {
+      stream(m, `<p>兩件事都完成了。</p><p><strong>比較報告</strong>已寫入 <code>output/db-comparison.md</code>，依筆記整理了資料模型、交易與索引三個面向。</p><p><strong>查詢耗時統計</strong>（共 4,812 筆）：</p><table><thead><tr><th>類別</th><th>筆數</th><th>平均（ms）</th><th>中位數（ms）</th></tr></thead><tbody><tr><td>aggregate</td><td>612</td><td>142.3</td><td>128.0</td></tr><tr><td>join</td><td>1,104</td><td>86.7</td><td>74.5</td></tr><tr><td>update</td><td>728</td><td>31.2</td><td>22.1</td></tr><tr><td>select</td><td>2,368</td><td>11.9</td><td>9.3</td></tr></tbody></table><p>aggregate 類的平均耗時是 select 的 12 倍左右。完整結果存在 <code>output/query-stats.csv</code>。</p>`, () => {
+        m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '5.2 s'; m.run.status = 'done'; m.meta = '36.8 tokens/s · 共 9.3 s';
+        finishRun(c); ToastService.success('產生了 2 個 Artifact', { title: 'Run 完成' });
+      });
+    }, 700);
+  }, 1500);
+}
+async function reject() {
+  const c = conv(); const m = c.messages.at(-1); const s = m.run.steps.at(-1); const py = s.name === 'run_python';
+  const reason = await AlertService.prompt({ title: `拒絕 ${s.name}`, message: '理由會回饋給模型，讓它換個做法。可以留空。', inputLabel: '理由（選填）', defaultValue: py ? '先不要執行程式，只要報告就好' : '不用存檔，直接回覆就好', confirmText: '拒絕並回饋', cancelText: '返回' });
+  if (reason === null || s.status !== 'pending_approval') return;
+  S.running = c.id; m.run.status = 'running'; s.status = 'rejected'; s.reason = reason; s.dur = '已拒絕';
+  m.run.steps.push({ no: s.no + 1, type: 'model_call', name: '模型', sum: '收到拒絕，調整做法', dur: '', status: 'running' }); rerenderThread(); renderMainChrome();
+  later(() => stream(m, !py ? REJECT_WRITE :
+`<p>了解，我不執行程式。</p><p><strong>比較報告</strong>已寫入 <code>output/db-comparison.md</code>，依筆記整理了資料模型、交易與索引三個面向。</p><p>查詢耗時的統計<strong>沒有做</strong>：<code>queries.csv</code> 有 4,812 列，不執行程式的話我只能讀前幾列，算出來的數字不可靠。之後想做的話，再跟我說一聲，我會重新送出核准。</p>`, () => {
+    m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '3.0 s'; m.run.status = 'done'; m.meta = '37.5 tokens/s · 共 5.4 s'; finishRun(c);
+  }), 900);
+}
+function renderMainChrome() { // 更新 composer 的忙碌狀態
+  const wrap = $('.composer-wrap'); const c = conv(); if (!wrap || !c) return;
+  const tmp = document.createElement('div'); tmp.innerHTML = composer(isBusy(c), PLACEHOLDER);
+  $('.composer', wrap).replaceWith(tmp.firstElementChild); hydrate();
+}
+
+function send(text) {
+  text = (text ?? $('#input')?.value ?? '').trim(); if (!text) return;
+  if (S.running) return ToastService.info('另一個 Run 還在進行。demo 一次只模擬一個 Run；實際上會進入推論閘門排隊。');
+  let c = conv();
+  if (!c) { // 新對話送出第一則訊息：對話出現在側邊欄，Workspace 就此鎖定
+    const d = S.draft; let ws = d.ws;
+    if (ws === 'auto') { ws = 'w' + Date.now(); WORKSPACES.push({ ...wsOf(d), id: ws }); }
+    c = { id: 'n' + Date.now(), title: text.slice(0, 18), group: '今天', ws, ceiling: d.ceiling, auto: d.auto, model: d.model, messages: [] };
+    CONVS.unshift(c); S.convId = c.id; S.draft = null;
+    if ('draft' in S.panelOpen) { S.panelOpen[c.id] = S.panelOpen.draft; delete S.panelOpen.draft; }
+    history.replaceState(null, '', `#/chat/${c.id}`);
+  }
+  const w = wsOf(c); w.created = true; // 資料夾由 worker 在這個對話的第一個 Run 開始時建立
+  let atts; // 上傳檔照常解析供 prompt 使用，另外由 worker 複製一份到 Workspace 的 uploads/
+  if (S.draftAtt) { const p = uniquePath(w, `uploads/${S.draftAtt.name}`); w.list.push(p); atts = [{ name: S.draftAtt.name, note: `已複製到 ${p}` }]; S.draftAtt = null; }
+  const m = { role: 'assistant', id: 'a' + Date.now(), model: c.model, queued: true };
+  c.messages.push({ role: 'user', text, atts }, m); S.running = c.id; render();
+  const md = modelOf(c); const useTools = md.tools && WANTS_TOOLS.test(text); // 模型不支援 tools 時不提供工具定義
+  later(() => {
+    m.queued = false; m.retrieving = c.auto; rerenderThread();
+    later(() => {
+      m.retrieving = false;
+      if (useTools) return toolRun(c, m, text);
+      m.cites = c.auto ? [1, 3] : []; rerenderThread();
+      stream(m, directReply(c, md), () => { m.meta = '38.6 tokens/s · 3.4 s'; finishRun(c); });
+    }, c.auto ? 900 : 100);
+  }, 700);
+}
+function stop() {
+  S.timers.forEach(clearTimeout); S.timers = []; const c = conv(); const m = c.messages.at(-1);
+  m.streaming = false; m.queued = false; m.retrieving = false; m.cancelled = true; if (m.run) { m.run.status = 'cancelled'; m.run.steps.forEach((s) => { if (s.status === 'running' || s.status === 'pending_approval') { s.status = 'failed'; s.dur = '已取消'; } }); }
+  S.running = null; render();
+}
+
+function openCite(n) {
+  const c = CITES[n]; const d = $('#drawer'); d.heading = `來源 [${n}]`;
+  $('#drawer-body').innerHTML = `<div><div style="font-weight:600">${esc(c.heading)}</div><div class="mono muted" style="margin-top:4px">${esc(c.path)}</div></div>
+    <div class="row"><aui-tag size="sm" preserve-case variant="neutral">Category：${esc(c.category)}</aui-tag><aui-tag size="sm" preserve-case variant="brand">DevNote</aui-tag></div>
+    <div class="excerpt">${c.text}</div><p class="notice">${ico('info')}這是被放進 prompt 的片段原文，不是整篇筆記。</p>`;
+  d.open = true;
+}
+function openFile(path) {
+  const d = $('#drawer'); d.heading = path.split('/').pop();
+  const body = path.endsWith('db-comparison.md') ? REPORT : /output\/summary(-\d+)?\.md$/.test(path) ? SUMMARY : path.endsWith('query-stats.csv') ? 'category,count,mean,median\naggregate,612,142.3,128.0\njoin,1104,86.7,74.5\nupdate,728,31.2,22.1\nselect,2368,11.9,9.3\n' : path.endsWith('queries.csv') ? 'id,category,duration_ms,executed_at\n1,select,12.4,2026-12-01T09:00:11\n2,join,88.1,2026-12-01T09:00:14\n3,aggregate,140.7,2026-12-01T09:00:20\n…' : '（demo 沒有準備這個檔案的內容）';
+  $('#drawer-body').innerHTML = `<div class="row"><span class="mono muted grow">${esc(path)}</span><aui-icon-button size="sm" preset="download" label="下載"></aui-icon-button></div><aui-code-view id="file-view" label="${esc(path)}"></aui-code-view>
+    <p class="notice">${ico('shield')}檔案內容視為不可信：以純文字顯示，HTML / SVG 只在無 script 的 iframe 中預覽。</p>`;
+  $('#file-view').code = body; d.open = true;
+}
+
+/* ───────── 事件 ───────── */
+const removeWs = (w) => { // 刪除 Workspace；若它是新對話預設綁定的那一個，設定改回自動建立
+  WORKSPACES.splice(WORKSPACES.indexOf(w), 1); if (S.wsId === w.id) S.wsId = WORKSPACES[0]?.id;
+  if (SETTINGS.wsId === w.id) { SETTINGS.wsMode = 'auto'; SETTINGS.wsId = null; }
+  S.draft = null;
+};
+const SEL = {
+  ws: (v) => { S.draft.ws = v; renderKeep(); }, // 第一則訊息送出前改綁
+  'def-ws-id': (v) => { SETTINGS.wsId = v; S.draft = null; },
+};
+const ACT = {
+  'new-conv': () => { location.hash = '#/chat'; }, nav: () => $('#app').classList.toggle('nav-open'),
+  theme: () => { const r = document.documentElement; if (r.dataset.theme === 'dark') delete r.dataset.theme; else r.dataset.theme = 'dark'; render(); },
+  panel: () => { const c = cur(); if (!c) return; S.panelOpen[panelKey(c)] = !panelOpen(c); renderKeep(); },
+  send: () => send(), stop, approve, reject,
+  cite: (el) => openCite(el.dataset.n), file: (el) => openFile(el.dataset.path),
+  suggest: (el) => { const ta = $('#input'); ta.value = el.dataset.text; ta.focus(); },
+  regen: () => ToastService.info('demo 未實作：會把這則回覆標為被取代，再建立新的 Run'),
+  attach: () => { S.draftAtt = { name: 'queries.csv', status: 'pending' }; const v = $('#input').value; renderMainOrNew(v); later(() => { if (S.draftAtt) { S.draftAtt.status = 'done'; renderMainOrNew($('#input').value); } }, 1600); },
+  'att-remove': () => { S.draftAtt = null; renderMainOrNew($('#input').value); },
+  mic: () => { const v = $('#input').value; if (S.recording) { S.recording = false; clearInterval(S.recT); renderMainOrNew(v); const h = ToastService.loading('辨識中…'); later(() => { h.close(); const ta = $('#input'); ta.value = (v ? v + ' ' : '') + '幫我比較 pgvector 的 HNSW 和 IVFFlat 兩種索引'; ta.dispatchEvent(new Event('input')); ta.focus(); ToastService.info('辨識結果已填入輸入框，請確認後再送出'); }, 1200); }
+               else { S.recording = true; renderMainOrNew(v); let t = 0; S.recT = setInterval(() => { t++; const e = $('#rec-t'); if (e) e.textContent = `0:${String(t).padStart(2, '0')}`; }, 1000); } },
+  'goto-ws': (el) => { location.hash = `#/workspaces/${el.dataset.ws}`; },
+  'open-rule': () => { $('#m-rule').open = true; }, 'open-source': () => { $('#m-source').open = true; },
+  'close-modal': (el) => { el.closest('aui-modal').open = false; },
+  'add-rule': () => { const g = $('#rule-glob').value.trim(); if (!g) { $('#rule-glob').invalid = true; return; } WORKSPACES.find((w) => w.id === S.wsId).rules.push({ tool: $('#rule-tool').value, glob: g }); $('#m-rule').open = false; $('#rule-glob').value = ''; render(); ToastService.success('已新增 Allowlist Rule'); },
+  'del-rule': (el) => { WORKSPACES.find((w) => w.id === S.wsId).rules.splice(+el.dataset.i, 1); render(); },
+  'del-ws': async () => { const w = WORKSPACES.find((x) => x.id === S.wsId); const b = CONVS.filter((c) => c.ws === w.id);
+    if (b.length) return AlertService.alert({ title: '無法刪除 Workspace', icon: 'warning', message: `仍有 ${b.length} 個對話綁定「${w.name}」：${b.map((c) => c.title).join('、')}。請先刪除這些對話。` });
+    if (await AlertService.confirm({ title: `刪除「${w.name}」？`, message: `資料夾中的檔案會一併刪除，無法復原。${isDefaultWs(w) ? '它是新對話預設綁定的 Workspace，刪除後設定會改回自動建立。' : ''}`, destructive: true, confirmText: '刪除' })) { removeWs(w); render(); ToastService.success('已刪除 Workspace'); } },
+  'new-ws': async () => { const n = await AlertService.prompt({ title: '新增 Workspace', message: '手動建立的 Workspace 可以讓多個對話共用，或在設定中指定為新對話的 Workspace。', inputLabel: '名稱（也是 workspace/ 下的資料夾名稱）', defaultValue: 'new-workspace' }); if (n) { WORKSPACES.push({ id: 'w' + Date.now(), name: n, auto: false, created: false, list: [], rules: [] }); S.wsId = WORKSPACES.at(-1).id; render(); } },
+  /* 刪除對話：Workspace 沒有其他對話綁定時，空的就一併刪除；有檔案則詢問，預設保留 */
+  'del-conv': () => { const c = conv(); if (!c) return;
+    if (isBusy(c)) return ToastService.info('Run 還在進行或等待核准，請先停止再刪除對話');
+    const w = wsOf(c); const others = CONVS.filter((x) => x.ws === w.id && x !== c).length; const n = w.list.length; const name = `<span class="mono">${esc(w.name)}</span>`;
+    const ask = !others && !isDefaultWs(w) && n > 0;
+    const fate = others ? `Workspace ${name} 還有 ${others} 個對話在使用，會保留。`
+      : isDefaultWs(w) ? `Workspace ${name} 是新對話預設綁定的 Workspace，會保留。`
+      : ask ? `Workspace ${name} 沒有其他對話使用，裡面有 ${n} 個檔案。`
+      : `Workspace ${name} 沒有其他對話使用，而且是空的，會一併刪除。`;
+    $('#del-conv-body').innerHTML = `<p>這個對話的訊息會被刪除，無法復原。</p><p class="notice">${ico('folder')}<span>${fate}</span></p>${ask ? `<label class="check"><input type="checkbox" id="del-ws-too"><span>一併刪除 Workspace 與其中的 ${n} 個檔案（無法復原）。不勾選則保留資料夾。</span></label>` : ''}`;
+    const d = $('#m-del-conv'); d.heading = `刪除「${c.title}」？`; d.open = true; },
+  'confirm-del-conv': () => { const c = conv(); if (!c) return; const w = wsOf(c);
+    const keep = CONVS.some((x) => x.ws === w.id && x !== c) || isDefaultWs(w);
+    const delWs = !keep && (!w.list.length || !!$('#del-ws-too')?.checked);
+    CONVS.splice(CONVS.indexOf(c), 1); delete S.panelOpen[c.id]; if (delWs) removeWs(w);
+    $('#m-del-conv').open = false; S.convId = null;
+    ToastService.success(delWs ? `已刪除對話與 Workspace「${w.name}」` : `已刪除對話，Workspace「${w.name}」保留`);
+    if (location.hash === '#/chat') route(); else location.hash = '#/chat'; },
+  sync: (el) => { const s = SOURCES.find((x) => x.id === el.dataset.id); s.status = 'syncing'; render(); const h = ToastService.loading(`同步 ${s.name}：比對檔案 hash…`); setTimeout(() => { s.status = 'synced'; s.synced = '剛剛'; h.update({ variant: 'success', message: `${s.name} 同步完成：2 篇有變動，重算 31 個片段` }); if (S.route === 'knowledge') render(); }, 2200); },
+  'add-source': () => { const n = $('#src-name').value.trim() || '新的 Source'; SOURCES.push({ id: 's' + Date.now(), name: n, type: $('#src-type').value, uri: $('#src-uri').value || '—', commit: '—', synced: '—', docs: 0, chunks: 0, status: 'syncing' }); $('#m-source').open = false; render(); ToastService.info('已排入 ingest 佇列'); },
+  save: () => ToastService.success('設定已儲存，下一個 Run 與之後建立的對話生效'),
+  auto: (el) => { cur().auto = el.checked; renderKeep(); },
+};
+function renderMainOrNew(keep) { if (conv()) renderMainChrome(); else render(); const ta = $('#input'); if (ta && keep) ta.value = keep; }
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]'); if (!el || el.matches('input')) return;
+  if (el.hasAttribute('disabled')) return; ACT[el.dataset.act]?.(el);
+});
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.matches?.('input[data-act="auto"]')) return ACT.auto(t);
+  if (t.matches?.('select[data-sel]')) return SEL[t.dataset.sel]?.(t.value);
+  if (t.id === 'src-type') { const folder = t.value === 'folder'; $('#src-uri').closest('aui-field').label = folder ? '容器內路徑' : 'Git 倉庫網址'; $('#src-uri').placeholder = folder ? '/sources/<name>' : 'https://github.com/…'; $('#src-note').hidden = !folder; return; }
+  const seg = t.dataset?.seg; if (!seg) return;
+  if (seg === 'ceiling') { cur().ceiling = t.value; renderKeep(); ToastService.info(`Permission Ceiling 改為 ${t.value}，下一個 Run 生效`); }
+  if (seg === 'def-ws') { // 新對話的 Workspace：自動建立，或指定既有的
+    SETTINGS.wsMode = t.value; const fixed = t.value === 'fixed';
+    if (fixed && !WORKSPACES.some((w) => w.id === SETTINGS.wsId)) SETTINGS.wsId = (WORKSPACES.find((w) => !w.auto) || WORKSPACES[0])?.id ?? null;
+    const pick = $('#def-ws-pick'); pick.hidden = !fixed; $('select', pick).value = SETTINGS.wsId ?? '';
+    t.closest('aui-field').description = WS_MODE_NOTE[t.value]; S.draft = null;
+  }
+  if (seg === 'def-ceiling') { SETTINGS.ceiling = t.value; S.draft = null; }
+  if (seg === 'theme') { if (t.value === 'dark') document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme; renderSide(); }
+});
+document.addEventListener('input', (e) => { const r = e.target.dataset?.range; if (r) $('#' + r).textContent = e.target.value; });
+document.addEventListener('aui-select', (e) => { const menu = e.target.closest?.('aui-menu'); if (menu?.dataset.menu !== 'model') return;
+  const md = MODELS.find((x) => x.id === e.detail.value); if (!md) return;
+  cur().model = md.id; renderKeep();
+  ToastService.info(md.tools ? `已切換為 ${md.id}，下一個 Run 生效` : `已切換為 ${md.id}：不支援 tools，之後的 Run 不提供工具`); });
+document.addEventListener('keydown', (e) => { // 輸入法組字中的 Enter 不送出
+  if (e.target.id !== 'input' || e.key !== 'Enter' || e.shiftKey) return;
+  if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); send();
+});
+document.addEventListener('submit', (e) => { if (e.target.dataset.form !== 'kb') return; e.preventDefault(); S.kbQuery = $('#kb-q').value; S.kbHits = kbSearch(S.kbQuery); render(); });
+document.addEventListener('toggle', (e) => { const k = e.target.dataset?.key; if (!k) return; e.target.open ? S.open.add(k) : S.open.delete(k); }, true);
+
+function route() {
+  const [, r = 'chat', id] = location.hash.split('/');
+  S.route = ['chat', 'workspaces', 'knowledge', 'settings'].includes(r) ? r : 'chat';
+  if (S.route === 'chat') {
+    S.convId = id && CONVS.some((c) => c.id === id) ? id : (location.hash.startsWith('#/chat') && !id ? null : S.convId);
+    if (!conv()) { S.convId = null; S.draft ||= mkDraft(); } // 沒有指定對話：開一個新對話，Workspace 依設定決定
+  }
+  if (S.route === 'workspaces' && id) S.wsId = id;
+  $('#app').classList.remove('nav-open'); S.recording = false; render();
+}
+addEventListener('hashchange', route);
+
+customElements.whenDefined('aui-segmented').then(() => {
+  $('#rule-tool').options = opts([['write_file', 'write_file'], ['edit_file', 'edit_file']]);
+  $('#src-type').options = opts([['git', 'Git 倉庫'], ['folder', '本機資料夾']]);
+  S.kbHits = kbSearch(S.kbQuery);
+  if (!location.hash) history.replaceState(null, '', '#/chat/c2');
+  route();
+});
+</script>
+</body>
+</html>
