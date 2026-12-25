@@ -6,7 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 地端 AI 助理平台（單機、單人）：Ollama 模型 + FastAPI 後端 + Vue 3 前端，提供對話、知識庫 RAG，以及能在對話的 Workspace 內執行多步驟工作的 agent。
 
-**目前只有規格文件，還沒有任何程式碼**，也還沒有 `Makefile`、`docker-compose.yml`、`api/`、`web/`。下方的指令與結構都是 [docs/spec.md](docs/spec.md) 規劃的目標；建立這些檔案時應照規格實作，不要假設它們已存在。
+**目前在 P0（模型實測），平台本身還沒有任何程式碼**：沒有 `Makefile`、`docker-compose.yml`、`api/app/`、`web/`。下方的指令與結構都是 [docs/spec.md](docs/spec.md) 規劃的目標；建立這些檔案時應照規格實作，不要假設它們已存在。
+
+唯一的程式是 [api/tests/tool_eval/](api/tests/tool_eval/)：P0 的工具判斷實測，直接呼叫 Ollama API 的獨立腳本，只用 Python 標準函式庫（`python3 run.py run --mode quick`、`python3 test_scoring.py`），用法見該資料夾的 README。
 
 ## 文件與寫作慣例
 
@@ -52,5 +54,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Auto Retrieval 適用於所有對話（每個對話一個開關，預設開），在 Run 開始前檢索一次；`search_notes` 工具與它並存，同一個 Run 已放進 prompt 的片段不重複回傳。
 - 附件上傳時就歸屬於對話（`attachments.conversation_id`），送出訊息後才由 worker 複製到 Workspace 的 `uploads/`。
 - 中文關鍵字檢索用 `ILIKE`（不裝 pg_bigm），查詢詞以規則抽取（英文詞 + 中文 bigram），與向量檢索以 RRF 合併。調整切塊或檢索參數後要重跑 `api/tests/rag_eval/` 的 recall@5 並與基準值比較。
+- 調整 system prompt 或工具定義後要重跑 `api/tests/tool_eval/`，確認誤用率與漏用率仍在通過標準內。
 
 **前後端型別同步**：REST 型別由 `openapi-typescript` 從 `/openapi.json` 產生到 `web/src/api/types.ts`（`make gen-types`）。SSE 事件不在 OpenAPI 內，後端定義於 `schemas/events.py`，前端型別手動維護，**兩邊必須在同一個 commit 修改**。

@@ -1,0 +1,67 @@
+[
+  {
+    "level": "L0",
+    "name": "search_notes",
+    "description": "在使用者的筆記（知識庫）中搜尋相關片段。只用於查詢使用者自己寫過的內容。",
+    "parameters": {
+      "type": "object",
+      "required": ["query"],
+      "properties": {
+        "query": { "type": "string", "description": "搜尋的關鍵字或問題" },
+        "top_k": { "type": "integer", "description": "回傳的片段數，預設 6" }
+      }
+    }
+  },
+  {
+    "level": "L0",
+    "name": "list_files",
+    "description": "列出 Workspace 內某個資料夾的檔案。",
+    "parameters": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "path": { "type": "string", "description": "相對路徑，省略時為 Workspace 根目錄" }
+      }
+    }
+  },
+  {
+    "level": "L0",
+    "name": "read_file",
+    "description": "讀取 Workspace 內的一個文字檔。",
+    "parameters": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "description": "檔案的相對路徑" },
+        "max_lines": { "type": "integer", "description": "最多讀取幾行，省略時讀取全文" }
+      }
+    }
+  },
+  {
+    "level": "L1",
+    "name": "write_file",
+    "description": "在 Workspace 內新增或覆寫一個文字檔。",
+    "parameters": {
+      "type": "object",
+      "required": ["path", "content"],
+      "properties": {
+        "path": { "type": "string", "description": "檔案的相對路徑" },
+        "content": { "type": "string", "description": "完整的檔案內容" }
+      }
+    }
+  },
+  {
+    "level": "L1",
+    "name": "edit_file",
+    "description": "取代 Workspace 內既有檔案中的一段文字。",
+    "parameters": {
+      "type": "object",
+      "required": ["path", "old", "new"],
+      "properties": {
+        "path": { "type": "string", "description": "檔案的相對路徑" },
+        "old": { "type": "string", "description": "要被取代的原文" },
+        "new": { "type": "string", "description": "取代後的文字" }
+      }
+    }
+  }
+]

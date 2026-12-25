@@ -1,0 +1,13 @@
+# 執行期資料（見 docs/spec.md 6.8）
+/data/
+/workspace/
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 前端
+node_modules/
+dist/

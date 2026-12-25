@@ -1,0 +1,11 @@
+{
+  "models": ["qwen3.5:4b", "qwen3.5:9b", "gemma4:e4b", "gemma4:12b"],
+  "think": false,
+  "options": { "num_ctx": 8192 },
+  "modes": {
+    "quick": { "repeats": 1, "first_num_predict": 256, "num_predict": 256 },
+    "full": { "repeats": 3, "first_num_predict": 1024, "num_predict": 256 }
+  },
+  "tool_num_predict": 4096,
+  "thresholds": { "misuse": 0.10, "omission": 0.20 }
+}
