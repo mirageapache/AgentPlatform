@@ -4,14 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 專案現況
 
-地端 AI 助理平台（單機、單人）：Ollama 模型 + FastAPI 後端 + Vue 3 前端，提供對話、知識庫 RAG，以及綁定 Workspace 的 agent（Cowork）。
+地端 AI 助理平台（單機、單人）：Ollama 模型 + FastAPI 後端 + Vue 3 前端，提供對話、知識庫 RAG，以及能在對話的 Workspace 內執行多步驟工作的 agent。
 
 **目前只有規格文件，還沒有任何程式碼**，也還沒有 `Makefile`、`docker-compose.yml`、`api/`、`web/`。下方的指令與結構都是 [docs/spec.md](docs/spec.md) 規劃的目標；建立這些檔案時應照規格實作，不要假設它們已存在。
 
 ## 文件與寫作慣例
 
 - [CONTEXT.md](CONTEXT.md) 是術語表。文件與程式命名一律使用其中的術語，並避開每個術語下 `_Avoid_` 列出的說法（例如不說「任務 / Task」而說 Conversation 或 Run；不說「tag」而說 Category；不說「RAG」指稱自動檢索而說 Auto Retrieval）。
-- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.3，開頭列出版本變更摘要。修改規格時更新版本號與變更摘要。
+- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.5，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
 - [docs/adr/](docs/adr/) 存放架構決策紀錄，檔名 `NNNN-kebab-case.md`，格式為：標題、背景與決定、`## Considered Options`、`## Consequences`。推翻或新增重大決策時寫新的 ADR，並在 spec 中引用（例如「（ADR 0001）」）。
 - 文件以繁體中文撰寫，技術名詞保留英文。
 
@@ -26,18 +26,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **服務拓撲**：Docker 內有 `api`、`worker` / `worker-attachments` / `worker-ingest` / `beat`（與 api 同映像）、`db`（PostgreSQL 16 + pgvector）、`redis`、`sandbox`。各服務的 volume 掛載與網路劃分見 spec 第 3 節（api 對 `workspace/` 唯讀；`sandbox` 網路只有 worker 與 sandbox）。Ollama 與 whisper-server 跑在 macOS 本機（為了 Metal GPU），容器以 `host.docker.internal` 連線。
 
 **Run 執行模型**（核心，P1 起所有功能都建在上面）：
-- 只有一個實體 Conversation；每則 user 訊息觸發一個 Run，Run 由多個 Step（模型呼叫或工具呼叫）組成。一般聊天 = 一個 Step、無工具的 Run；Cowork = 綁定 Workspace 的對話，不是獨立實體（ADR 0002）。
+- 只有一個實體 Conversation；每則 user 訊息觸發一個 Run，Run 由多個 Step（模型呼叫或工具呼叫）組成。每個對話都綁定一個 Workspace，每個 Run 都附上 Permission Ceiling 以內的工具定義，由模型決定直接回答（一個 Step）或呼叫工具（多個 Step）；沒有「聊天 / Cowork」模式之分，也不使用 Cowork 這個名稱（ADR 0002、ADR 0003）。
 - **所有 Run 都在 Celery worker 執行**，不在 api 的請求生命週期內。worker 把事件寫入 Redis Streams（每個 Run 一個 stream），api 的 `GET /api/runs/{id}/events` 讀 stream 轉成 SSE，支援 `Last-Event-ID`。前端用 `POST` 送訊息拿 `run_id`，再用 `EventSource` 訂閱。
 - 客戶端斷線不會取消 Run；只有 `POST /api/runs/{id}/cancel` 會。
 - 一個對話同時只能有一個進行中的 Run（`runs` 的部分唯一索引，status ∈ queued / running / awaiting_approval），否則回 409。
 - 等待核准時 Run 進入 `awaiting_approval`、釋放推論閘門並結束 Celery 工作；核准 / 拒絕後重新排入工作，**從 `steps` 表重建上下文**續跑。因此 Step 的 input / output 必須完整寫入 DB。
 - worker 定期更新 `runs.heartbeat_at`，beat 把失聯的 Run 標為 `failed`。Celery 不用 `acks_late`；Step 狀態一律以條件式 `UPDATE ... WHERE status = ...` 推進，保證工具呼叫只執行一次。
-- Celery 佇列分 `runs`、`attachments`、`ingest`，各由獨立的 worker 服務消費。Redis 推論閘門跨行程、有優先序：一般對話 Run > 附件處理 > Cowork Run > 知識庫 ingest。
+- Celery 佇列分 `runs`、`attachments`、`ingest`，各由獨立的 worker 服務消費。Redis 推論閘門跨行程、以單次模型呼叫為單位取得與釋放，有優先序：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest。
 
 **單一出入口原則**：`services/ollama_client.py` 是唯一呼叫 Ollama 的地方，`services/stt_client.py` 是唯一呼叫 whisper-server 的地方，`services/parsers/` 對外只提供 `parse(file) -> Markdown`。api 除了查模型清單外不直接呼叫 Ollama。
 
 **安全邊界**（不可放寬）：
-- 工具分級 L0 唯讀 / L1 寫入 Workspace / L2 執行程式。等級屬於工具本身；超過對話 Permission Ceiling 的工具定義不提供給模型。
+- 工具分級 L0 唯讀 / L1 寫入 Workspace / L2 執行程式。等級屬於工具本身；超過對話 Permission Ceiling 的工具定義不提供給模型，模型不具備 `tools` 能力時不提供任何工具定義。
 - L2 永遠需要人工核准、永遠不能列入 Allowlist Rule。Allowlist Rule 只能是「工具 + Workspace 內路徑 glob」。
 - 所有檔案路徑限制在 Workspace 內（防 path traversal 與 symlink 逃逸）。
 - L2 透過獨立的 `sandbox` 服務以 HTTP 執行；每次執行在獨立 namespace 中只看得到目標 Workspace、以非 root uid 執行。**worker 絕不掛載 `docker.sock`**（ADR 0001）。
@@ -48,8 +48,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Embedding 模型全系統唯一，記錄於 `system_meta`；更換時 `kb_chunks` 與 `attachment_excerpts` 全部重算。向量維度不寫死。
 - 模型名稱、能力標記（`tools` / `vision`）、`num_ctx` 等寫在設定檔，不寫死在程式。
 - 訊息為線性結構；重新生成 / 編輯後重送以 `superseded_at` 軟刪除，被取代的訊息不進 prompt 歷史；已寫入 Workspace 的 Artifact 不還原。
-- 對話的 Workspace 在第一則訊息後鎖定。
-- 未綁定 Workspace 的對話用 Auto Retrieval；綁定的對話不自動檢索，改由 `search_notes` 工具查詢。
+- 每個對話都綁定一個 Workspace：建立對話時自動建立（或使用設定中指定的），第一則訊息後鎖定。api 對 `workspace/` 唯讀，資料夾的建立與刪除由 worker 執行。
+- Auto Retrieval 適用於所有對話（每個對話一個開關，預設開），在 Run 開始前檢索一次；`search_notes` 工具與它並存，同一個 Run 已放進 prompt 的片段不重複回傳。
 - 附件上傳時就歸屬於對話（`attachments.conversation_id`），送出訊息後才由 worker 複製到 Workspace 的 `uploads/`。
 - 中文關鍵字檢索用 `ILIKE`（不裝 pg_bigm），查詢詞以規則抽取（英文詞 + 中文 bigram），與向量檢索以 RRF 合併。調整切塊或檢索參數後要重跑 `api/tests/rag_eval/` 的 recall@5 並與基準值比較。
 
