@@ -79,7 +79,8 @@ P0 的一部分，也是 ADR 0003 的前提：每個 Run 都附上工具定義�
 - **`think` 設為關閉**（[config.json](config.json)）。支援思考的模型開啟後判斷可能較準但 TTFT 較長；要比較的話改成 `true` 重跑（結果會全部重算）。
 - **需要工具的題目，模型若直接回答，寫到 256 段文字就中止生成並記為直接回答**，不等它寫完。先說很長一段話才呼叫工具的情況會被算成漏用。
 - **取樣參數沿用各模型在 Ollama 的預設值**（temperature、top_p 等，各模型的官方建議值不同），只指定 `num_ctx` 與每次重複的 `seed`。要統一指定的話加在 [config.json](config.json) 的 `options`。
-- 記憶體取自 `ollama ps`，是模型加上 `num_ctx` 對應的 KV cache；載入時間是冷啟動（先卸載再載入）。
+- **報告的記憶體會低估實際用量**：只在剛載入時從 `ollama ps` 量一次，之後會隨請求增加。`gemma4:12b` 剛載入是 7.7 GB，實測最高約 15 GB，見 [results/memory.gemma4_12b.md](results/memory.gemma4_12b.md)。
+- 載入時間是冷啟動（先卸載再載入）。
 
 ## 實測時發現的 Ollama 行為
 

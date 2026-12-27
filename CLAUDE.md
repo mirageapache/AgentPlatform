@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 文件與寫作慣例
 
 - [CONTEXT.md](CONTEXT.md) 是術語表。文件與程式命名一律使用其中的術語，並避開每個術語下 `_Avoid_` 列出的說法（例如不說「任務 / Task」而說 Conversation 或 Run；不說「tag」而說 Category；不說「RAG」指稱自動檢索而說 Auto Retrieval）。
-- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.5，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
+- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.6，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
 - [docs/adr/](docs/adr/) 存放架構決策紀錄，檔名 `NNNN-kebab-case.md`，格式為：標題、背景與決定、`## Considered Options`、`## Consequences`。推翻或新增重大決策時寫新的 ADR，並在 spec 中引用（例如「（ADR 0001）」）。
 - 文件以繁體中文撰寫，技術名詞保留英文。
 
