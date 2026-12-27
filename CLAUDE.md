@@ -6,14 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 地端 AI 助理平台（單機、單人）：Ollama 模型 + FastAPI 後端 + Vue 3 前端，提供對話、知識庫 RAG，以及能在對話的 Workspace 內執行多步驟工作的 agent。
 
-**目前在 P0（模型實測），平台本身還沒有任何程式碼**：沒有 `Makefile`、`docker-compose.yml`、`api/app/`、`web/`。下方的指令與結構都是 [docs/spec.md](docs/spec.md) 規劃的目標；建立這些檔案時應照規格實作，不要假設它們已存在。
+**P0（模型實測）的驗收項目都已實測，結果在 spec 第 3 節；P1 尚未開始，平台本身還沒有任何程式碼**：沒有 `Makefile`、`docker-compose.yml`、`api/app/`、`web/`。下方的指令與結構都是 [docs/spec.md](docs/spec.md) 規劃的目標；建立這些檔案時應照規格實作，不要假設它們已存在。
 
-[api/tests/stt_eval/](api/tests/stt_eval/) 是 P0 語音辨識實測的紀錄，[api/tests/rag_eval/](api/tests/rag_eval/) 是檢索評測集的題目與 P0 的 Embedding 實測紀錄（兩者都沒有程式）。唯一的程式是 [api/tests/tool_eval/](api/tests/tool_eval/)：P0 的工具判斷實測，直接呼叫 Ollama API 的獨立腳本，只用 Python 標準函式庫（`python3 run.py run --mode quick`、`python3 test_scoring.py`），用法見該資料夾的 README。
+[api/tests/stt_eval/](api/tests/stt_eval/) 與 [api/tests/vision_eval/](api/tests/vision_eval/) 是 P0 語音辨識與圖片理解實測的紀錄，[api/tests/rag_eval/](api/tests/rag_eval/) 是檢索評測集的題目與 P0 的 Embedding 實測紀錄（三者都沒有程式）。唯一的程式是 [api/tests/tool_eval/](api/tests/tool_eval/)：P0 的工具判斷實測，直接呼叫 Ollama API 的獨立腳本，只用 Python 標準函式庫（`python3 run.py run --mode quick`、`python3 test_scoring.py`），用法見該資料夾的 README。
 
 ## 文件與寫作慣例
 
 - [CONTEXT.md](CONTEXT.md) 是術語表。文件與程式命名一律使用其中的術語，並避開每個術語下 `_Avoid_` 列出的說法（例如不說「任務 / Task」而說 Conversation 或 Run；不說「tag」而說 Category；不說「RAG」指稱自動檢索而說 Auto Retrieval）。
-- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.10，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
+- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.11，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
 - [docs/adr/](docs/adr/) 存放架構決策紀錄，檔名 `NNNN-kebab-case.md`，格式為：標題、背景與決定、`## Considered Options`、`## Consequences`。推翻或新增重大決策時寫新的 ADR，並在 spec 中引用（例如「（ADR 0001）」）。
 - 文件以繁體中文撰寫，技術名詞保留英文。
 
