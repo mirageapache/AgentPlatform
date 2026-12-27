@@ -1,4 +1,4 @@
-# Agent 平台｜系統規劃書 v0.6
+# Agent 平台｜系統規劃書 v0.7
 
 > 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)；版本變更紀錄見第 9 節。
 
@@ -69,16 +69,16 @@ erDiagram
 | Chat 模型 | 對話、RAG 回答、agent 規劃 | 4B–12B 量化，需支援 tool calling。暫定 `gemma4:12b`（見「P0 實測結果」） |
 | Vision 模型 | 圖片理解 | 可與 Chat 同一模型（若支援圖片） |
 | Embedding 模型 | RAG 向量化 | 小型專用模型，全系統只用一個 |
-| STT 模型 | 語音轉文字 | Whisper 系列（small ～ large-v3-turbo），需支援中英混合 |
+| STT 模型 | 語音轉文字 | Whisper 系列，需支援中英混合。暫定 `large-v3-turbo`（q5 量化，見「P0 實測結果」） |
 
 - 不採用中國廠商的模型（例如 Qwen、DeepSeek、bge），適用於所有角色。
 - 24GB 統一記憶體，Ollama 回報 GPU 可用約 17.8GB。原訂模型加 KV cache 控制在 10–12GB 內，但 `gemma4:12b` 實測會用到約 15GB，記憶體預算以 15GB 計。
 - 同時載入多個模型會吃記憶體。Ollama 會依 `OLLAMA_KEEP_ALIVE` 卸載閒置模型，Chat 與 Embedding 切換會有載入延遲，需實測調整。
-- 其餘型號（Vision、Embedding 與其維度、STT）待 P0 實測後定案。所有型號都寫入設定檔，不寫死在程式。
+- 其餘型號（Vision、Embedding 與其維度）待 P0 實測後定案。所有型號都寫入設定檔，不寫死在程式。
 - **模型能力標記**：設定檔中每個 Chat 模型標記 `tools`、`vision` 能力。選用不具備 `tools` 能力的模型時，Run 不提供工具定義、只做一次模型呼叫，前端在模型選單上標示；含圖片的訊息只能選擇具備 `vision` 能力的模型。
 - **Embedding 模型全系統唯一**：寫在設定檔，目前使用的模型與維度記錄在 `system_meta`。更換模型時，知識庫與所有附件片段一律重算。
 - Ollama 裝在 macOS 本機（才能用 Metal GPU），其餘服務走 Docker。
-- Ollama 不提供語音轉文字，STT 另以 whisper.cpp 的 `whisper-server` 跑在 macOS 本機（同樣能用 Metal）。它會常駐載入模型，不像 Ollama 會自動卸載，需把它的記憶體（約 0.5–2GB，依模型大小）算進預算。
+- Ollama 不提供語音轉文字，STT 另以 whisper.cpp 的 `whisper-server` 跑在 macOS 本機（同樣能用 Metal）。它會常駐載入模型，不像 Ollama 會自動卸載，需把它的記憶體算進預算（`large-v3-turbo` q5 量化版實測約 0.8GB）。
 
 **P0 實測結果（`gemma4:12b`，2026-12-27）**
 
@@ -96,6 +96,20 @@ erDiagram
 - **`num_ctx` 以 16384 為目標**：單獨執行時記憶體放得下，與 embedding 模型、whisper-server 同時執行尚未實測。
 - **prompt 長度的主要限制是讀入時間**，不是記憶體。開頭與前次相同的部分可以重用快取，因此不變的內容應放在前面。
 - 工具判斷只測了模型的第一次回應，多個 Step 的穩定度要到 P4 驗證。
+
+**P0 實測結果（STT，2026-12-27）**
+
+紀錄在 `api/tests/stt_eval/README.md`。樣本是一位語者的 8 句中英夾雜句子（17 個技術名詞）。
+
+| 項目 | 結果（`large-v3-turbo` q5 量化，574MB） |
+|---|---|
+| 速度 | 每段 7–10 秒的錄音約 0.7 秒 |
+| 技術名詞 | 17 個中對 13–14 個；Docker Compose、PostgreSQL 每次都錯 |
+| 簡繁 | 不給 initial prompt 時 8 句有 2 句輸出簡體；給繁體 prompt 後全部是繁體 |
+| whisper-server 記憶體 | 約 0.8GB |
+
+- 未量化的 `large-v3-turbo`（1.6GB）沒有明顯較好，因此採用量化版。
+- 在 initial prompt 放入名詞清單只修正了少數錯誤。
 
 ## 4. 架構總覽
 
@@ -258,7 +272,8 @@ sequenceDiagram
 - **錄音**：瀏覽器以 `MediaRecorder` 錄音，Chrome 產出 webm/opus，Safari 產出 mp4/aac，因此後端要負責轉檔。`getUserMedia` 只能在安全環境（HTTPS 或 `localhost`）使用。
 - **轉檔**：whisper.cpp 需要 16kHz 單聲道 WAV，api 容器需安裝 ffmpeg。
 - **辨識**：同步請求，單次錄音上限 2 分鐘（初值），超過則前端自動停止。
-- **簡繁轉換**：Whisper 的中文常輸出簡體，指定 `language=zh` 並以繁體 initial prompt 引導，最後再以 OpenCC 轉成繁體保底。initial prompt 也可放入常用技術名詞，改善專有名詞辨識。
+- **簡繁轉換**：Whisper 的中文常輸出簡體，指定 `language=zh` 並以繁體 initial prompt 引導（P0 實測：不給 prompt 就會出現簡體），最後再以 OpenCC 轉成繁體保底。
+- **技術名詞**：initial prompt 可放入常用技術名詞，但 P0 實測的幫助有限。固定辨識錯的名詞（例如 PostgreSQL 變成「Progress SQL」）可在辨識後以取代表修正，是否採用於本階段實作時決定。
 - **先填入、不直接送出**：辨識結果填入輸入框讓使用者確認。中英夾雜的技術名詞容易辨識錯，直接送出會讓 LLM 根據錯字回答。
 - **不採用瀏覽器 Web Speech API**：Chrome 的實作會把音訊送到 Google 伺服器，違反地端原則。
 - 容器內以 `STT_BASE_URL=http://host.docker.internal:<port>` 連到本機 whisper-server；`services/stt_client.py` 是唯一呼叫它的地方。
@@ -678,16 +693,21 @@ Compose 服務（最終狀態）：
 5. **安全**：sandbox 隔離、Workspace 路徑限制、核准機制、預覽防護，任何一項偷懶都可能讓 agent 動到不該動的檔案。sandbox 為了建立 namespace 需要額外的容器權限，設定錯誤反而會擴大風險；隔離方式在 P5 實測後定案。
 6. **Run 的暫停與續跑**：等待核准時要把 Run 的狀態完整寫入 DB，核准後再從 `steps` 重建上下文，實作比單一迴圈複雜，需要測試中斷與續跑的各種情境。
 7. **模型選型**：Chat 模型暫定 `gemma4:12b`，尚未與較小的 `gemma4:e4b` 比較；vision 仍待實測。
-8. **語音辨識品質**：中英夾雜的技術名詞容易辨識錯，簡繁轉換也可能轉錯詞；以「先填入輸入框讓使用者修改」降低影響。
+8. **語音辨識品質**：P0 實測中，部分技術名詞（Docker Compose、PostgreSQL）每次都辨識錯，換成未量化的模型或加入名詞清單都沒有解決；簡繁轉換也可能轉錯詞。以「先填入輸入框讓使用者修改」降低影響，必要時加上辨識後的取代表。
 9. **文件解析品質**：MarkItDown 對 PDF 的標題與表格還原有限，若 P2 實測不足，PDF 改用 `pymupdf4llm`（AGPL 授權）或 Docling（較重、較慢）。
 
 ## 8. 下一步
 
-- 完成其餘的 P0 實測並回填第 3 節：vision、embedding 模型、Whisper 的中英混合辨識、多個模型同時執行的記憶體；視需要比較 `gemma4:e4b`。
+- 完成其餘的 P0 實測並回填第 3 節：vision、embedding 模型、多個模型同時執行的記憶體；視需要比較 `gemma4:e4b`。
 - 撰寫 RAG 評測集的題目與標準答案。
 - 之後可再細化：API 請求 / 回應 schema、資料表 DDL、工具定義與 prompt。
 
 ## 9. 版本變更紀錄
+
+**v0.7**
+
+- 回填 STT 的 P0 實測結果：STT 模型暫定 `large-v3-turbo`（q5 量化），whisper-server 約佔 0.8GB。
+- P2 語音輸入加入「辨識後以取代表修正固定錯的技術名詞」的選項，待實作時決定。
 
 **v0.6**
 
