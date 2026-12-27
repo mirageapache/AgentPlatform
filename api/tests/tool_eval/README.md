@@ -26,11 +26,9 @@ P0 的一部分，也是 ADR 0003 的前提：每個 Run 都附上工具定義�
 
 ## 在 Mac 上執行
 
-1. 安裝 [Ollama](https://ollama.com/download)，下載候選模型（合計約 24 GB）：
+1. 安裝 [Ollama](https://ollama.com/download)，下載候選模型（不採用中國廠商的模型，例如 Qwen、DeepSeek）：
 
    ```bash
-   ollama pull qwen3.5:4b
-   ollama pull qwen3.5:9b
    ollama pull gemma4:e4b
    ollama pull gemma4:12b
    ```
@@ -49,7 +47,7 @@ P0 的一部分，也是 ADR 0003 的前提：每個 Run 都附上工具定義�
 3. 對表現最好的一到兩個模型跑完整模式，每題三次：
 
    ```bash
-   python3 run.py run --mode full --model qwen3.5:9b
+   python3 run.py run --mode full --model gemma4:12b
    ```
 
    每個模型 245 次模型呼叫。**預設 Permission Ceiling 以這份結果（`results/report.full.md`）為準**：需要工具的題目只有 20 題，快速模式下一題就是 5%，不足以定案。
@@ -57,13 +55,13 @@ P0 的一部分，也是 ADR 0003 的前提：每個 Run 都附上工具定義�
 4. 對選定的模型做回答品質盲測（需要先跑完完整模式）：
 
    ```bash
-   python3 run.py review --model qwen3.5:9b
+   python3 run.py review --model gemma4:12b
    ```
 
    會產生 `results/review.<模型>.md`，每題有 A、B 兩個回答（其中一個有附工具定義，順序隨機）。在每題的「較好：」後面填 `A`、`B` 或 `平手`，填完後執行：
 
    ```bash
-   python3 run.py score-review --model qwen3.5:9b
+   python3 run.py score-review --model gemma4:12b
    ```
 
 5. 把 `results/` 整個 commit 進版控。這是 P0 的實測紀錄，回填規格第 3 節時會用到。
@@ -78,7 +76,7 @@ P0 的一部分，也是 ADR 0003 的前提：每個 Run 都附上工具定義�
 
 - **「查筆記」類題目的漏用率會偏高估。** 實測沒有模擬 Auto Retrieval；實際使用時它預設開啟，相關片段多半已經在 prompt 裡，模型直接回答未必是錯的。判斷預設 Permission Ceiling 時，以讀檔案、寫檔案、改檔案三類的漏用率為主（報告有依類別分列）。
 - **只看第一次回應。** 工具結果沒有回饋給模型，多個 Step 的連續操作是否正確不在這次實測的範圍。
-- **`think` 設為關閉**（[config.json](config.json)）。qwen3.5 預設會開啟思考，開啟後判斷可能較準但 TTFT 較長；要比較的話改成 `true` 重跑（結果會全部重算）。
+- **`think` 設為關閉**（[config.json](config.json)）。支援思考的模型開啟後判斷可能較準但 TTFT 較長；要比較的話改成 `true` 重跑（結果會全部重算）。
 - **需要工具的題目，模型若直接回答，寫到 256 段文字就中止生成並記為直接回答**，不等它寫完。先說很長一段話才呼叫工具的情況會被算成漏用。
 - **取樣參數沿用各模型在 Ollama 的預設值**（temperature、top_p 等，各模型的官方建議值不同），只指定 `num_ctx` 與每次重複的 `seed`。要統一指定的話加在 [config.json](config.json) 的 `options`。
 - 記憶體取自 `ollama ps`，是模型加上 `num_ctx` 對應的 KV cache；載入時間是冷啟動（先卸載再載入）。

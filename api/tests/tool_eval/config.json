@@ -1,5 +1,5 @@
 {
-  "models": ["qwen3.5:4b", "qwen3.5:9b", "gemma4:e4b", "gemma4:12b"],
+  "models": ["gemma4:e4b", "gemma4:12b"],
   "think": false,
   "options": { "num_ctx": 8192 },
   "modes": {
