@@ -6,8 +6,9 @@
 <title>Agent 平台｜畫面 Demo</title>
 <!--
   畫面 Demo（靜態原型，資料皆為假資料）
-  - 對應 docs/spec.md v0.5 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
+  - 對應 docs/spec.md v0.14 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
   - 每個對話都綁定一個 Workspace，要不要使用工具由模型判斷；沒有「聊天 / agent」模式之分（ADR 0003）
+  - 地端模型在 /settings 管理：下載、移除、能力標記與預設 Chat 模型（ADR 0004）
   - 元件使用 Anchor UI v1.1.0（vendor/anchor-ui.js 為打包後的單一檔案，vendor/anchor-ui.css 為 tokens + reset）
   - 標示「自製」的區塊是 Anchor UI 目前沒有、需要在本專案另外做的元件
 -->
@@ -157,11 +158,12 @@
   .composer { max-width: var(--thread-w); margin: 0 auto; background: var(--color-base); border: 1px solid var(--color-ghost-border); border-radius: var(--radius-xl); padding: 10px 10px 8px 14px; display: grid; gap: 6px; transition: border-color var(--transition-base), box-shadow var(--transition-base); }
   .composer:focus-within { border-color: var(--color-brand-500); box-shadow: 0 0 0 3px var(--color-brand-dim); }
   .composer textarea { border: 0; outline: 0; resize: none; background: none; font: inherit; font-size: var(--text-base); line-height: 1.6; color: inherit; max-height: 200px; padding: 4px 0; width: 100%; }
+  .composer textarea:focus-visible { outline: 0; box-shadow: none; } /* 焦點樣式由外框 .composer:focus-within 顯示 */
   .composer textarea::placeholder { color: var(--color-text-muted); }
   .composer-bar { display: flex; align-items: center; gap: 4px; }
   .att { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--color-surface); border: 1px solid var(--color-border); font-size: var(--text-xs); }
   .att .mono { color: var(--color-text-primary); }
-  .hint { max-width: var(--thread-w); margin: 6px auto 0; font-size: var(--text-2xs); color: var(--color-text-muted); display: flex; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+  .hint { max-width: var(--thread-w); margin: 6px auto 0; font-size: var(--text-2xs); color: var(--color-text-muted); display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
   .rec { display: flex; align-items: center; gap: 8px; color: var(--color-danger-text); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .rec i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-danger); animation: pulse 1s infinite; }
 
@@ -224,6 +226,10 @@
   .tbl td { padding: 12px 18px; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
   .tbl tr:last-child td { border-bottom: 0; }
   .tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .cap { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); cursor: pointer; }
+  .cap input { accent-color: var(--color-brand-600); }
+  .models th, .models td { padding-left: 12px; padding-right: 12px; }
+  progress { accent-color: var(--color-brand-600); min-width: 120px; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
   .stat { padding: 14px 16px; background: var(--color-base); border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
   .stat dt { font-size: var(--text-xs); color: var(--color-text-muted); }
@@ -342,16 +348,20 @@
 <script>
 'use strict';
 const { ToastService, AlertService } = window.AnchorUI;
+ToastService.configure({ placement: 'top-center' }); // 右下角是模型選單與送出鍵，通知改在上方
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ico = (n, cls = '') => `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 
-/* ───────── 假資料（模型名稱為示意，實際以 P0 實測為準） ───────── */
+/* ───────── 假資料（模型的大小、能力與實測狀態取自 P0；其餘為示意） ───────── */
+/* enabled：是否顯示在模型選單；verified：是否通過工具判斷實測（api/tests/tool_eval） */
 const MODELS = [
-  { id: 'gemma3:12b', role: 'Chat / Vision', tools: true, vision: true, ctx: 16384, mem: '9.8 GB' },
-  { id: 'qwen2.5:7b', role: 'Chat', tools: true, vision: false, ctx: 16384, mem: '5.4 GB' },
-  { id: 'gemma3:4b', role: 'Chat / Vision', tools: false, vision: true, ctx: 8192, mem: '3.6 GB' },
+  { id: 'gemma4:e4b', size: 9.5, tools: true, vision: true, ctx: 16384, enabled: true, verified: true, note: '速度快，適合一般對話' },
+  { id: 'gemma4:12b', size: 7.7, tools: true, vision: true, ctx: 16384, enabled: true, verified: true, note: '較慢，圖片理解與寫檔案較可靠' },
+  { id: 'gemma3:4b', size: 3.4, tools: false, vision: true, ctx: 16384, enabled: true, verified: false, note: '' },
 ];
+const EMBEDDING = { id: 'embeddinggemma', dim: 768, size: 0.62, ctx: 2048 };
+const CTX_OPTIONS = [8192, 16384, 32768];
 /* auto：建立對話時自動建立；created：資料夾是否已由 worker 建立；list：資料夾內的檔案 */
 const WORKSPACES = [
   { id: 'w1', name: 'devnote-report', auto: false, created: true, list: ['output/db-comparison.md', 'output/2026-11-summary.md', 'uploads/queries.csv', 'drafts/outline.md'], rules: [{ tool: 'write_file', glob: 'output/**' }, { tool: 'edit_file', glob: 'output/**/*.md' }] },
@@ -361,7 +371,7 @@ const WORKSPACES = [
   { id: 'w5', name: '20261223-7c4e', auto: true, created: true, list: [], rules: [] },
 ];
 const SOURCES = [
-  { id: 's1', name: 'DevNote', type: 'git', uri: 'github.com/mirageapache/DevNote', commit: 'a41c9e2', synced: '今天 09:12', docs: 19, chunks: 412, status: 'synced' },
+  { id: 's1', name: 'DevNote', type: 'git', uri: 'github.com/mirageapache/DevNote', commit: 'a41c9e2', synced: '今天 09:12', docs: 19, chunks: 467, status: 'synced' },
   { id: 's2', name: '讀書筆記', type: 'folder', uri: '/sources/reading-notes', commit: '—', synced: '昨天 22:40', docs: 7, chunks: 96, status: 'synced' },
 ];
 const CITES = {
@@ -426,13 +436,13 @@ const mkToolRun = () => ({
 });
 
 const CONVS = [
-  { id: 'c2', title: '整理資料庫筆記成比較報告', group: '今天', ws: 'w1', ceiling: 'L2', auto: true, model: 'gemma3:12b', messages: [
+  { id: 'c2', title: '整理資料庫筆記成比較報告', group: '今天', ws: 'w1', ceiling: 'L2', auto: true, model: 'gemma4:12b', messages: [
     { role: 'user', text: '把 DevNote 裡 MongoDB 和 PostgreSQL 的筆記整理成一份比較報告，放在 output/。另外統計一下我上傳的 queries.csv 裡各類查詢的平均耗時。', atts: [{ name: 'queries.csv', note: '已複製到 uploads/' }] },
-    { role: 'assistant', id: 'a-c2', model: 'gemma3:12b', run: mkToolRun() },
+    { role: 'assistant', id: 'a-c2', model: 'gemma4:12b', run: mkToolRun() },
   ] },
-  { id: 'c1', title: 'pgvector 的 HNSW 參數怎麼選', group: '今天', ws: 'w4', ceiling: 'L1', auto: true, model: 'gemma3:12b', messages: [
+  { id: 'c1', title: 'pgvector 的 HNSW 參數怎麼選', group: '今天', ws: 'w4', ceiling: 'L1', auto: true, model: 'gemma4:e4b', messages: [
     { role: 'user', text: '我的筆記裡有提到 pgvector 的 HNSW 索引參數要怎麼選嗎？大概 400 多個 chunk 而已。' },
-    { role: 'assistant', id: 'a-c1', model: 'gemma3:12b', cites: [1, 2, 3], meta: '38.2 tokens/s · 6.4 s', html: `<p>有，你的筆記把參數分成「建索引時」和「查詢時」兩組。以 400 多個 chunk 的規模，結論是<strong>全部用預設值就好</strong>。</p>
+    { role: 'assistant', id: 'a-c1', model: 'gemma4:e4b', cites: [1, 2, 3], meta: '64.2 tokens/s · 3.9 s', html: `<p>有，你的筆記把參數分成「建索引時」和「查詢時」兩組。以 400 多個 chunk 的規模，結論是<strong>全部用預設值就好</strong>。</p>
 <h3>建索引時</h3>
 <ul><li><code>m</code>（預設 16）：每個節點的連線數，越大召回越高，但索引越大、建立越慢。<button class="cite" data-act="cite" data-n="1">1</button></li><li><code>ef_construction</code>（預設 64）：建構時的候選清單大小。十萬筆以下通常不需要調整。<button class="cite" data-act="cite" data-n="1">1</button></li></ul>
 <h3>查詢時</h3>
@@ -441,36 +451,37 @@ const CONVS = [
 SET hnsw.ef_search = 100;  -- 召回不足時再提高</code></pre>
 <p>筆記另外提醒：調參前先建立評測集量 recall@5，之後每次調整都和基準值比較。<button class="cite" data-act="cite" data-n="3">3</button></p>` },
   ] },
-  { id: 'c4', title: '修正 README 的安裝範例', group: '本週', ws: 'w2', ceiling: 'L1', auto: true, model: 'qwen2.5:7b', messages: [
+  { id: 'c4', title: '修正 README 的安裝範例', group: '本週', ws: 'w2', ceiling: 'L1', auto: true, model: 'gemma4:e4b', messages: [
     { role: 'user', text: 'README 裡的安裝指令還是 npm，改成 pnpm。' },
-    { role: 'assistant', id: 'a-c4', model: 'qwen2.5:7b', meta: '44.0 tokens/s · 3.1 s', html: '<p>已把 <code>docs/README.md</code> 中 3 處 <code>npm install</code> 改為 <code>pnpm install</code>。</p>',
+    { role: 'assistant', id: 'a-c4', model: 'gemma4:e4b', meta: '65.1 tokens/s · 2.3 s', html: '<p>已把 <code>docs/README.md</code> 中 3 處 <code>npm install</code> 改為 <code>pnpm install</code>。</p>',
       run: { status: 'done', steps: [
         { no: 1, type: 'tool_call', name: 'read_file', level: 'L0', sum: 'docs/README.md', dur: '22 ms', status: 'ok', input: '{ "path": "docs/README.md" }', output: '（142 行）' },
         { no: 2, type: 'tool_call', name: 'edit_file', level: 'L1', sum: 'docs/README.md（3 處取代）', dur: '15 ms', status: 'ok', allow: 'edit_file · docs/**', input: '{ "path": "docs/README.md", "old": "npm install", "new": "pnpm install", "replace_all": true }', output: '已取代 3 處' },
       ], artifacts: [{ path: 'docs/README.md', change: 'modified', size: '4.8 KB' }] } },
   ] },
-  { id: 'c3', title: 'Docker 多階段建置的差異', group: '本週', ws: 'w5', ceiling: 'L1', auto: true, model: 'gemma3:12b', messages: [
+  { id: 'c3', title: 'Docker 多階段建置的差異', group: '本週', ws: 'w5', ceiling: 'L1', auto: true, model: 'gemma4:e4b', messages: [
     { role: 'user', text: '多階段建置和單階段比，映像檔大小差多少？' },
-    { role: 'assistant', id: 'a-c3', model: 'gemma3:12b', cites: [], meta: '40.1 tokens/s · 2.2 s', html: '<p>差距主要來自「建置工具有沒有被帶進最終映像」。以 Node 專案為例，單階段通常在 1 GB 上下，多階段只複製建置產物到精簡的基底映像後，常見是 150–250 MB。</p>' },
+    { role: 'assistant', id: 'a-c3', model: 'gemma4:e4b', cites: [], meta: '64.8 tokens/s · 1.4 s', html: '<p>差距主要來自「建置工具有沒有被帶進最終映像」。以 Node 專案為例，單階段通常在 1 GB 上下，多階段只複製建置產物到精簡的基底映像後，常見是 150–250 MB。</p>' },
   ] },
 ];
 
-/* /settings 中「新對話」的預設值（spec 6.3：GET / PATCH /api/settings） */
-const SETTINGS = { wsMode: 'auto', wsId: 'w3', ceiling: 'L1' };
+/* /settings 中的預設值；model：預設 Chat 模型，從下一個新對話開始生效 */
+const SETTINGS = { model: 'gemma4:e4b', wsMode: 'auto', wsId: 'w3', ceiling: 'L1' };
 const TOOLS = { L0: ['search_notes', 'list_files', 'read_file'], L1: ['write_file', 'edit_file'], L2: ['run_python', 'shell'] };
 
-const S = { route: 'chat', convId: 'c2', draft: null, wsId: 'w1', panelOpen: {}, running: null, timers: [], open: new Set(['a-c2:5']), draftAtt: null, recording: false, kbQuery: 'pgvector HNSW 參數怎麼選', kbHits: null };
+const S = { route: 'chat', convId: 'c2', draft: null, wsId: 'w1', panelOpen: {}, running: null, timers: [], open: new Set(['a-c2:5']), draftAtt: null, recording: false, kbQuery: 'pgvector HNSW 參數怎麼選', kbHits: null, loaded: 'gemma4:12b', dl: null, partial: {} };
 const ymd = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
 const isDefaultWs = (w) => SETTINGS.wsMode === 'fixed' && SETTINGS.wsId === w.id;
 /* 新對話：建立時就綁定 Workspace（依設定自動建立，或使用指定的那一個），不詢問使用者；第一則訊息送出前可改綁 */
 const mkDraft = () => ({ id: null, title: '新對話', ws: SETTINGS.wsMode === 'fixed' && WORKSPACES.some((w) => w.id === SETTINGS.wsId) ? SETTINGS.wsId : 'auto',
-  autoName: `${ymd()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}`, ceiling: SETTINGS.ceiling, auto: true, model: MODELS[0].id, messages: [] });
+  autoName: `${ymd()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}`, ceiling: SETTINGS.ceiling, auto: true, model: SETTINGS.model, messages: [] });
 const conv = () => CONVS.find((c) => c.id === S.convId);
 const cur = () => conv() || S.draft; // 畫面上的對話：既有的，或尚未送出第一則訊息的新對話
 const wsOf = (c) => c.ws === 'auto' ? (c.autoWs ||= { id: null, name: c.autoName, auto: true, created: false, list: [], rules: [] }) : WORKSPACES.find((w) => w.id === c.ws);
 const wsPath = (w) => `workspace/${w.name}/`;
 const modelOf = (c) => MODELS.find((m) => m.id === c.model);
 const toolsFor = (c) => modelOf(c).tools ? Object.keys(TOOLS).filter((l) => l <= c.ceiling).flatMap((l) => TOOLS[l]) : [];
+const rate = (c) => (c.model === 'gemma4:12b' ? '30.4' : '64.6') + ' tokens/s'; // 取自 P0 實測的中位數
 const isBusy = (c) => !!c.id && (S.running === c.id || c.messages.at(-1)?.run?.status === 'awaiting_approval');
 const wide = () => matchMedia('(min-width: 1181px)').matches;
 const panelKey = (c) => c.id || 'draft';
@@ -491,7 +502,7 @@ function renderSide() {
       return `<a class="conv" href="#/chat/${c.id}" ${S.route === 'chat' && S.convId === c.id ? 'aria-current="page"' : ''}>${ico('chat')}<span class="conv-title">${esc(c.title)}</span>${st ? `<span class="dot ${st}" title="${st === 'wait' ? '等待核准' : '執行中'}"></span>` : ''}</a>`;
     }).join('')}`).join('')}</div>
     <div class="side-foot">
-      <div class="line"><span class="dot ok"></span>Ollama 已連線<span class="muted" style="margin-left:auto">gemma3:12b 已載入</span></div>
+      <div class="line"><span class="dot ok"></span>Ollama 已連線<span class="muted" style="margin-left:auto">${esc(S.loaded)} 已載入</span></div>
       <div class="line"><span class="dot ${S.running ? 'run' : ''}"></span>推論閘門 ${S.running ? '1' : '0'} / 1<span style="margin-left:auto"><aui-icon-button size="sm" label="切換深淺色" data-act="theme">${ico(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</aui-icon-button></span></div>
     </div>`;
 }
@@ -548,7 +559,7 @@ function renderMsg(m) {
   const srcs = m.cites?.length ? `<div class="sources">${m.cites.map((n) => `<button class="src" data-act="cite" data-n="${n}"><b>${n}</b><span>${esc(CITES[n].heading)}</span></button>`).join('')}</div>` : '';
   const done = !m.streaming && m.html;
   return `<div class="msg-ai" id="${m.id}">
-    <div class="ai-head"><span class="ai-avatar">${ico('spark')}</span>${esc(m.model)}${m.queued ? ' · 排隊中（前面還有 1 個 Run）' : ''}${m.retrieving ? ' · Auto Retrieval：檢索知識庫中…' : ''}</div>
+    <div class="ai-head"><span class="ai-avatar">${ico('spark')}</span>${esc(m.model)}${m.queued ? ' · 排隊中（前面還有 1 個 Run）' : ''}${m.loading ? ' · 載入模型中…' : ''}${m.retrieving ? ' · Auto Retrieval：檢索知識庫中…' : ''}</div>
     ${renderRun(m)}
     <div class="md">${m.html || ''}${m.streaming ? '<span class="caret"></span>' : ''}</div>
     ${m.cancelled ? `<div class="notice">${ico('stop')}已停止</div>` : ''}
@@ -557,9 +568,10 @@ function renderMsg(m) {
   </div>`;
 }
 
-function modelMenu(current) { // 不支援 tools 的模型仍可選用，只是該次 Run 不提供工具；在選單上標示
-  return `<aui-menu data-menu="model" placement="bottom-start"><button class="chip" slot="trigger">${esc(current)}${ico('chev')}</button>
-    ${MODELS.map((m) => `<button class="menu-item" value="${m.id}"><span class="grow mono">${m.id}</span>${m.tools ? '<aui-tag size="sm" preserve-case variant="brand">tools</aui-tag>' : '<aui-tag size="sm" preserve-case variant="neutral">無工具</aui-tag>'}${m.vision ? '<aui-tag size="sm" preserve-case variant="purple">vision</aui-tag>' : ''}</button>`).join('')}
+const UNVERIFIED = '<aui-tag size="sm" preserve-case variant="warning">未實測</aui-tag>';
+function modelMenu(current) { // 只列出已啟用的模型。不支援 tools 的模型仍可選用，只是該次 Run 不提供工具；在選單上標示
+  return `<aui-menu data-menu="model" placement="top-end"><button class="chip" slot="trigger" aria-label="模型：${esc(current)}">${esc(current)}${ico('chev')}</button>
+    ${MODELS.filter((m) => m.enabled).map((m) => `<button class="menu-item" value="${esc(m.id)}"><span class="grow"><span class="mono">${esc(m.id)}</span>${m.id === SETTINGS.model ? '<span class="muted" style="font-size:var(--text-xs)"> 預設</span>' : ''}${m.note ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</span>${m.verified ? '' : UNVERIFIED}${m.tools ? '<aui-tag size="sm" preserve-case variant="brand">tools</aui-tag>' : '<aui-tag size="sm" preserve-case variant="neutral">無工具</aui-tag>'}${m.vision ? '<aui-tag size="sm" preserve-case variant="purple">vision</aui-tag>' : ''}</button>`).join('')}
   </aui-menu>`;
 }
 function composer(busy, placeholder) {
@@ -630,14 +642,13 @@ function renderPanel(c, w) {
 }
 
 const PLACEHOLDER = '問點什麼，或交代一件工作…';
-const hintRow = (c) => `<div class="hint"><span>${modelOf(c).tools ? `工具上限 ${c.ceiling}` : `${esc(c.model)} 不支援 tools，不提供工具`} · Auto Retrieval ${c.auto ? '開啟' : '關閉'}</span><span><aui-kbd size="sm">Enter</aui-kbd> 送出 · <aui-kbd size="sm">Shift</aui-kbd> + <aui-kbd size="sm">Enter</aui-kbd> 換行</span></div>`;
+const hintRow = (c) => `<div class="hint"><span>${modelOf(c).tools ? `工具上限 ${c.ceiling}` : `${esc(c.model)} 不支援 tools，不提供工具`} · Auto Retrieval ${c.auto ? '開啟' : '關閉'}</span>${modelMenu(c.model)}</div>`;
 
 function renderChat() {
   const c = cur() || (S.draft = mkDraft()); const w = wsOf(c); const open = panelOpen(c);
   const top = `<div class="topbar">
       <aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button>
       <h1 class="grow">${esc(c.title)}</h1>
-      ${modelMenu(c.model)}
       <button class="chip" data-act="panel" aria-expanded="${open}" aria-controls="conv-panel">${ico('panel')}對話設定${modelOf(c).tools ? levelTag(c.ceiling) : '<aui-tag size="sm" preserve-case variant="neutral">無工具</aui-tag>'}</button>
     </div>`;
   /* 新對話不詢問模式或 Workspace：只有輸入框。要不要使用工具由模型判斷 */
@@ -703,8 +714,8 @@ function renderKnowledge() {
       <div class="stat"><dt>Knowledge Source</dt><dd>${SOURCES.length}</dd></div>
       <div class="stat"><dt>筆記</dt><dd>${SOURCES.reduce((a, s) => a + s.docs, 0)}</dd></div>
       <div class="stat"><dt>片段</dt><dd>${SOURCES.reduce((a, s) => a + s.chunks, 0)}</dd></div>
-      <div class="stat"><dt>Embedding Model</dt><dd style="font-size:var(--text-base)" class="mono">bge-m3<small>1024 維</small></dd></div>
-      <div class="stat"><dt>recall@5（評測集 24 題）</dt><dd>0.83<small>基準 0.79</small></dd></div>
+      <div class="stat"><dt>Embedding Model</dt><dd style="font-size:var(--text-base)" class="mono">${EMBEDDING.id}<small>${EMBEDDING.dim} 維</small></dd></div>
+      <div class="stat"><dt>recall@5（評測集 81 題）</dt><dd>0.96<small>示意，基準值待 P3 量測</small></dd></div>
     </dl>
     <section class="card"><div class="card-head"><h2 class="grow">Knowledge Source</h2></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>名稱</th><th>類型</th><th>來源</th><th class="num">筆記</th><th class="num">片段</th><th>上次同步</th><th>狀態</th><th><span class="sr">操作</span></th></tr></thead><tbody>
@@ -719,22 +730,70 @@ function renderKnowledge() {
 }
 
 /* ───────── 設定頁 ───────── */
+/* 模型管理（自製：ModelManager）。這裡的操作立即生效，不需要按「儲存設定」 */
+const gb = (n) => `${n.toFixed(1)} GB`;
+const modelInUse = (id) => CONVS.some((c) => c.model === id && isBusy(c));
+function renderModels() {
+  const d = S.dl;
+  return `<div class="card-head"><div class="grow"><h2>模型管理</h2><p>這台電腦上由 Ollama 安裝的模型。這裡的調整立即生效</p></div><aui-tag preserve-case variant="success" size="sm">Ollama 已連線</aui-tag></div>
+    <div class="card-body form">
+      <label class="lbl" style="max-width:320px">預設 Chat 模型<select class="sel" name="default-model" data-sel="def-model">${MODELS.filter((m) => m.enabled).map((m) => `<option value="${esc(m.id)}" ${m.id === SETTINGS.model ? 'selected' : ''}>${esc(m.id)}${m.verified ? '' : '（未實測）'}</option>`).join('')}</select></label>
+      <p class="set-note">下一個新對話開始使用，既有的對話維持各自選用的模型。</p>
+      <form class="row wrap" data-form="pull"><aui-field label="下載模型" description="輸入 Ollama 模型庫的名稱，例如 gemma4:12b。磁碟剩餘 193 GB" style="flex:1;min-width:220px"><aui-input id="pull-name" placeholder="名稱:標籤" ${d ? 'disabled' : ''}></aui-input></aui-field><aui-button variant="primary" type="submit" ${d ? 'disabled' : ''}>下載</aui-button></form>
+      ${d ? `<div class="row wrap" id="dl"><span class="mono">${esc(d.id)}</span><progress class="grow" max="100" value="${d.pct}" aria-label="下載進度"></progress><span class="muted" id="dl-pct">${d.pct}%</span><aui-button variant="ghost" size="sm" data-act="pull-cancel">取消</aui-button></div>
+      <p class="set-note">關閉這個頁面會中斷下載，重新下載時從已完成的部分接續。</p>` : ''}
+    </div>
+    <div class="tbl-wrap" style="border-top:1px solid var(--color-border)"><table class="tbl models"><thead><tr><th>Chat 模型</th><th>能力</th><th>num_ctx</th><th>顯示在選單</th><th><span class="sr">操作</span></th></tr></thead><tbody>
+      ${MODELS.map((m) => { const id = esc(m.id); const def = m.id === SETTINGS.model; return `<tr>
+        <td><span class="row wrap"><span class="mono">${id}</span>${def ? '<aui-tag size="sm" preserve-case variant="brand">預設</aui-tag>' : ''}${m.verified ? '' : UNVERIFIED}</span><small class="muted">${gb(m.size)}${m.id === S.loaded ? ' · 已載入' : ''}${m.note ? ` · ${esc(m.note)}` : ''}</small></td>
+        <td><span class="row">${['tools', 'vision'].map((k) => `<label class="cap"><input type="checkbox" name="${k}" data-mset="${k}" data-model="${id}" ${m[k] ? 'checked' : ''}>${k}</label>`).join('')}</span></td>
+        <td><select class="sel" name="num_ctx" data-mset="ctx" data-model="${id}" aria-label="${id} 的 num_ctx">${CTX_OPTIONS.map((n) => `<option value="${n}" ${n === m.ctx ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+        <td><label class="switch"><input type="checkbox" name="enabled" data-mset="enabled" data-model="${id}" aria-label="在模型選單顯示 ${id}" ${m.enabled ? 'checked' : ''} ${def ? 'disabled' : ''}></label></td>
+        <td class="num"><aui-icon-button size="sm" color="danger" label="移除 ${id}" data-act="del-model" data-model="${id}">${ico('trash')}</aui-icon-button></td></tr>`; }).join('')}
+      </tbody></table></div>
+    <div class="card-body form" style="border-top:1px solid var(--color-border)">
+      <p class="set-note">能力標記的初值由 Ollama 回報。「未實測」表示還沒跑過工具判斷實測，模型可能該用工具時沒有用，或用錯工具。不支援 tools 的模型仍可選用，該次 Run 不提供工具。</p>
+      <dl class="kv"><dt>Embedding 模型</dt><dd><span class="mono">${EMBEDDING.id}</span> <span class="muted">${EMBEDDING.dim} 維 · ${gb(EMBEDDING.size)}。全系統唯一，更換需要重算所有向量，不在這裡切換或移除</span></dd>
+        <dt>STT 模型</dt><dd><span class="mono">large-v3-turbo（q5）</span> <span class="muted">由 whisper-server 常駐載入，約佔 0.8 GB 記憶體，不由 Ollama 管理</span></dd></dl>
+    </div>`;
+}
+const refreshModels = () => { const el = $('#models'); if (el) el.innerHTML = renderModels(); };
+function setModel(id, key, el) {
+  const m = MODELS.find((x) => x.id === id); if (!m) return;
+  m[key] = key === 'ctx' ? +el.value : el.checked;
+  refreshModels(); ToastService.success(`已更新 ${id}，下一個 Run 生效`);
+}
+async function setDefaultModel(id) {
+  const m = MODELS.find((x) => x.id === id);
+  if (!m.verified && !await AlertService.confirm({ title: `將 ${id} 設為預設？`, message: '這個模型還沒通過工具判斷實測，可能該用工具時沒有用，或用錯工具。建議先跑 api/tests/tool_eval。', confirmText: '仍要設為預設' })) return refreshModels();
+  SETTINGS.model = id; S.draft = null; refreshModels(); ToastService.success(`預設 Chat 模型改為 ${id}，下一個新對話生效`);
+}
+function pullModel(raw) {
+  let id = raw.trim(); const input = $('#pull-name');
+  if (S.dl) return;
+  if (!/^[a-z0-9][\w.\-/]*(:[\w.\-]+)?$/i.test(id)) { input.invalid = true; return ToastService.error('請輸入 Ollama 的模型名稱，例如 gemma4:12b'); }
+  if (!id.includes(':')) id += ':latest';
+  if (MODELS.some((m) => m.id === id) || id === `${EMBEDDING.id}:latest`) return ToastService.info(`${id} 已經安裝`);
+  S.dl = { id, pct: S.partial[id] || 0 }; delete S.partial[id]; refreshModels();
+  S.dl.timer = setInterval(() => {
+    const d = S.dl; d.pct = Math.min(100, d.pct + 4);
+    if (d.pct < 100) { const bar = $('#dl progress'); if (bar) { bar.value = d.pct; $('#dl-pct').textContent = `${d.pct}%`; } return; }
+    clearInterval(d.timer); S.dl = null;
+    MODELS.push({ id, size: 5.2, tools: true, vision: false, ctx: 16384, enabled: true, verified: false, note: '' });
+    refreshModels(); ToastService.success(`${id} 下載完成，可以在模型選單選用`);
+  }, 160);
+}
 const WS_MODE_NOTE = { auto: '每個新對話各有一個資料夾，名稱為建立日期加短碼（例如 20261225-a1b2）。', fixed: '之後的新對話都綁定同一個 Workspace，檔案放在同一個資料夾。' };
 function renderSettings() {
   const fixed = SETTINGS.wsMode === 'fixed';
   return `<div class="topbar"><aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button><h1 class="grow">設定</h1></div>
   <div class="page"><div class="page-in" style="max-width:860px">
-    <div class="page-head"><div><h1>設定</h1><p>模型、新對話的預設值、推論參數與 Run 的限制</p></div></div>
-    <section class="card"><div class="card-head"><div class="grow"><h2>模型</h2><p>清單與能力標記來自設定檔；不支援 tools 的模型仍可選用，該次 Run 不提供工具</p></div><aui-tag preserve-case variant="success" size="sm">Ollama 已連線</aui-tag></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>模型</th><th>角色</th><th>能力</th><th class="num">num_ctx</th><th class="num">記憶體</th></tr></thead><tbody>
-      ${MODELS.map((m) => `<tr><td class="mono">${m.id}</td><td class="sec">${m.role}</td><td><span class="row">${m.tools ? '<aui-tag size="sm" preserve-case variant="brand">tools</aui-tag>' : ''}${m.vision ? '<aui-tag size="sm" preserve-case variant="purple">vision</aui-tag>' : ''}</span></td><td class="num">${m.ctx.toLocaleString()}</td><td class="num">${m.mem}</td></tr>`).join('')}
-      <tr><td class="mono">bge-m3</td><td class="sec">Embedding（全系統唯一）</td><td><span class="muted">1024 維</span></td><td class="num">8,192</td><td class="num">1.2 GB</td></tr>
-      <tr><td class="mono">whisper large-v3-turbo</td><td class="sec">STT（whisper-server，常駐）</td><td><span class="muted">中英混合</span></td><td class="num">—</td><td class="num">1.6 GB</td></tr>
-      </tbody></table></div></section>
+    <div class="page-head"><div><h1>設定</h1><p>模型管理、新對話的預設值、推論參數與 Run 的限制</p></div></div>
+    <section class="card" id="models">${renderModels()}</section>
     <section class="card"><div class="card-head"><div><h2>新對話</h2><p>建立對話時不會詢問，直接套用這裡的預設值；之後可以在對話設定中查看與調整</p></div></div><div class="card-body form">
       <aui-field label="新對話的 Workspace" description="${WS_MODE_NOTE[SETTINGS.wsMode]}"><div><aui-segmented data-seg="def-ws" value="${SETTINGS.wsMode}"></aui-segmented></div></aui-field>
       <label class="lbl" id="def-ws-pick" style="max-width:320px" ${fixed ? '' : 'hidden'}>指定的 Workspace<select class="sel" name="default-workspace" data-sel="def-ws-id">${wsOptions(SETTINGS.wsId)}</select></label>
-      <aui-field label="預設 Permission Ceiling" description="暫定 L1：查詢、讀檔與寫檔的工具會提供給模型，寫入仍需核准；待 P0 的工具判斷實測後定案。L2（執行程式）只能在個別對話的設定中調高。"><div><aui-segmented data-seg="def-ceiling" value="${SETTINGS.ceiling}"></aui-segmented></div></aui-field>
+      <aui-field label="預設 Permission Ceiling" description="初值為 L1：查詢、讀檔與寫檔的工具會提供給模型，寫入仍需核准。這是依實測過的模型決定的，改用未實測的模型時建議降為 L0。L2（執行程式）只能在個別對話的設定中調高。"><div><aui-segmented data-seg="def-ceiling" value="${SETTINGS.ceiling}"></aui-segmented></div></aui-field>
     </div></section>
     <section class="card"><div class="card-head"><h2>推論</h2></div><div class="card-body form">
       <div class="form-grid">
@@ -833,7 +892,7 @@ function toolRun(c, m, text) {
     s.output = '[1] 🗃️資料庫系統/PostgreSQL/pgvector.md › 索引 › HNSW\n[2] 🗃️資料庫系統/PostgreSQL/pgvector.md › 查詢 › ef_search\n[3] 🤖AI 應用/RAG/檢索評測.md › recall@k' + (c.auto ? '\n（另有 2 個片段已由 Auto Retrieval 放進 prompt，不重複回傳）' : '');
     if (!canWrite) {
       m.run.steps.push({ no: 3, type: 'model_call', name: '模型', sum: '整理結果', dur: '', status: 'running' }); rerenderThread();
-      return later(() => stream(m, REPLY_L0, () => { const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '3.8 s'; m.run.status = 'done'; m.meta = '37.9 tokens/s · 共 5.9 s'; finishRun(c); }), 600);
+      return later(() => stream(m, REPLY_L0, () => { const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '3.8 s'; m.run.status = 'done'; m.meta = `${rate(c)} · 共 5.9 s`; finishRun(c); }), 600);
     }
     const path = uniquePath(w, 'output/summary.md');
     const rule = w.rules.find((r) => r.tool === 'write_file' && globMatch(r.glob, path));
@@ -848,7 +907,7 @@ function finishWrite(c, m) { // write_file 已核准（或符合 Allowlist Rule�
   s.status = 'ok'; s.dur = '16 ms'; s.output = '已寫入 0.6 KB'; wsOf(c).list.push(s.path); m.run.artifacts.push({ path: s.path, change: 'created', size: '0.6 KB' });
   m.run.steps.push({ no: s.no + 1, type: 'model_call', name: '模型', sum: '整理結果', dur: '', status: 'running' }); rerenderThread();
   later(() => stream(m, `<p>摘要已寫入 <code>${esc(s.path)}</code>，整理了 3 個重點並附上來源筆記。</p><p>這是 demo 的固定回覆。這個 Run 由模型自行決定使用工具：先用 <code>search_notes</code> 查筆記，再用 <code>write_file</code> 寫檔。${s.allow ? '寫入的路徑符合 Allowlist Rule，所以沒有停下來等核准。' : '這個 Workspace 沒有符合的 Allowlist Rule，所以寫入前先停下來等你核准。'}</p>`, () => {
-    const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '2.4 s'; m.run.status = 'done'; m.meta = '38.1 tokens/s · 共 4.7 s';
+    const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '2.4 s'; m.run.status = 'done'; m.meta = `${rate(c)} · 共 4.7 s`;
     finishRun(c); ToastService.success('產生了 1 個 Artifact', { title: 'Run 完成' });
   }), 600);
 }
@@ -864,7 +923,7 @@ function approve() {
     m.run.steps.push({ no: 6, type: 'model_call', name: '模型', sum: '整理結果', dur: '', status: 'running' }); rerenderThread();
     later(() => {
       stream(m, `<p>兩件事都完成了。</p><p><strong>比較報告</strong>已寫入 <code>output/db-comparison.md</code>，依筆記整理了資料模型、交易與索引三個面向。</p><p><strong>查詢耗時統計</strong>（共 4,812 筆）：</p><table><thead><tr><th>類別</th><th>筆數</th><th>平均（ms）</th><th>中位數（ms）</th></tr></thead><tbody><tr><td>aggregate</td><td>612</td><td>142.3</td><td>128.0</td></tr><tr><td>join</td><td>1,104</td><td>86.7</td><td>74.5</td></tr><tr><td>update</td><td>728</td><td>31.2</td><td>22.1</td></tr><tr><td>select</td><td>2,368</td><td>11.9</td><td>9.3</td></tr></tbody></table><p>aggregate 類的平均耗時是 select 的 12 倍左右。完整結果存在 <code>output/query-stats.csv</code>。</p>`, () => {
-        m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '5.2 s'; m.run.status = 'done'; m.meta = '36.8 tokens/s · 共 9.3 s';
+        m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '5.2 s'; m.run.status = 'done'; m.meta = `${rate(c)} · 共 9.3 s`;
         finishRun(c); ToastService.success('產生了 2 個 Artifact', { title: 'Run 完成' });
       });
     }, 700);
@@ -878,7 +937,7 @@ async function reject() {
   m.run.steps.push({ no: s.no + 1, type: 'model_call', name: '模型', sum: '收到拒絕，調整做法', dur: '', status: 'running' }); rerenderThread(); renderMainChrome();
   later(() => stream(m, !py ? REJECT_WRITE :
 `<p>了解，我不執行程式。</p><p><strong>比較報告</strong>已寫入 <code>output/db-comparison.md</code>，依筆記整理了資料模型、交易與索引三個面向。</p><p>查詢耗時的統計<strong>沒有做</strong>：<code>queries.csv</code> 有 4,812 列，不執行程式的話我只能讀前幾列，算出來的數字不可靠。之後想做的話，再跟我說一聲，我會重新送出核准。</p>`, () => {
-    m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '3.0 s'; m.run.status = 'done'; m.meta = '37.5 tokens/s · 共 5.4 s'; finishRun(c);
+    m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '3.0 s'; m.run.status = 'done'; m.meta = `${rate(c)} · 共 5.4 s`; finishRun(c);
   }), 900);
 }
 function renderMainChrome() { // 更新 composer 的忙碌狀態
@@ -909,15 +968,19 @@ function send(text) {
     m.queued = false; m.retrieving = c.auto; rerenderThread();
     later(() => {
       m.retrieving = false;
+      if (S.loaded !== c.model) { S.loaded = c.model; m.loading = true; rerenderThread(); return later(() => { m.loading = false; go(); }, 1500); } // 兩個 Chat 模型無法同時留在記憶體，切換時要重新載入
+      go();
+    }, c.auto ? 900 : 100);
+    const go = () => {
       if (useTools) return toolRun(c, m, text);
       m.cites = c.auto ? [1, 3] : []; rerenderThread();
-      stream(m, directReply(c, md), () => { m.meta = '38.6 tokens/s · 3.4 s'; finishRun(c); });
-    }, c.auto ? 900 : 100);
+      stream(m, directReply(c, md), () => { m.meta = `${rate(c)} · 3.4 s`; finishRun(c); });
+    };
   }, 700);
 }
 function stop() {
   S.timers.forEach(clearTimeout); S.timers = []; const c = conv(); const m = c.messages.at(-1);
-  m.streaming = false; m.queued = false; m.retrieving = false; m.cancelled = true; if (m.run) { m.run.status = 'cancelled'; m.run.steps.forEach((s) => { if (s.status === 'running' || s.status === 'pending_approval') { s.status = 'failed'; s.dur = '已取消'; } }); }
+  m.streaming = false; m.queued = false; m.retrieving = false; m.loading = false; m.cancelled = true; if (m.run) { m.run.status = 'cancelled'; m.run.steps.forEach((s) => { if (s.status === 'running' || s.status === 'pending_approval') { s.status = 'failed'; s.dur = '已取消'; } }); }
   S.running = null; render();
 }
 
@@ -944,6 +1007,7 @@ const removeWs = (w) => { // 刪除 Workspace；若它是新對話預設綁定�
 };
 const SEL = {
   ws: (v) => { S.draft.ws = v; renderKeep(); }, // 第一則訊息送出前改綁
+  'def-model': (v) => setDefaultModel(v),
   'def-ws-id': (v) => { SETTINGS.wsId = v; S.draft = null; },
 };
 const ACT = {
@@ -987,6 +1051,14 @@ const ACT = {
     if (location.hash === '#/chat') route(); else location.hash = '#/chat'; },
   sync: (el) => { const s = SOURCES.find((x) => x.id === el.dataset.id); s.status = 'syncing'; render(); const h = ToastService.loading(`同步 ${s.name}：比對檔案 hash…`); setTimeout(() => { s.status = 'synced'; s.synced = '剛剛'; h.update({ variant: 'success', message: `${s.name} 同步完成：2 篇有變動，重算 31 個片段` }); if (S.route === 'knowledge') render(); }, 2200); },
   'add-source': () => { const n = $('#src-name').value.trim() || '新的 Source'; SOURCES.push({ id: 's' + Date.now(), name: n, type: $('#src-type').value, uri: $('#src-uri').value || '—', commit: '—', synced: '—', docs: 0, chunks: 0, status: 'syncing' }); $('#m-source').open = false; render(); ToastService.info('已排入 ingest 佇列'); },
+  'pull-cancel': () => { const d = S.dl; if (!d) return; clearInterval(d.timer); S.partial[d.id] = d.pct; S.dl = null; refreshModels(); ToastService.info(`已取消下載 ${d.id}，重新下載時會從 ${d.pct}% 接續`); },
+  'del-model': async (el) => { const id = el.dataset.model; const m = MODELS.find((x) => x.id === id);
+    if (id === SETTINGS.model) return AlertService.alert({ title: '無法移除預設 Chat 模型', icon: 'warning', message: `請先把預設 Chat 模型改成另一個，再移除 ${id}。` });
+    if (modelInUse(id)) return AlertService.alert({ title: '模型正在使用中', icon: 'warning', message: `有進行中或等待核准的 Run 正在使用 ${id}，請等它結束或先停止。` });
+    const n = CONVS.filter((c) => c.model === id).length;
+    if (!await AlertService.confirm({ title: `移除 ${id}？`, message: `會刪除模型檔，釋出 ${gb(m.size)}。${n ? `有 ${n} 個對話選用它，之後會改用預設 Chat 模型 ${SETTINGS.model}。` : ''}需要時可以重新下載。`, destructive: true, confirmText: '移除' })) return;
+    MODELS.splice(MODELS.indexOf(m), 1); CONVS.forEach((c) => { if (c.model === id) c.model = SETTINGS.model; }); if (S.draft?.model === id) S.draft = null; if (S.loaded === id) S.loaded = SETTINGS.model;
+    refreshModels(); renderSide(); ToastService.success(`已移除 ${id}`); },
   save: () => ToastService.success('設定已儲存，下一個 Run 與之後建立的對話生效'),
   auto: (el) => { cur().auto = el.checked; renderKeep(); },
 };
@@ -999,6 +1071,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.matches?.('input[data-act="auto"]')) return ACT.auto(t);
+  if (t.matches?.('[data-mset]')) return setModel(t.dataset.model, t.dataset.mset, t);
   if (t.matches?.('select[data-sel]')) return SEL[t.dataset.sel]?.(t.value);
   if (t.id === 'src-type') { const folder = t.value === 'folder'; $('#src-uri').closest('aui-field').label = folder ? '容器內路徑' : 'Git 倉庫網址'; $('#src-uri').placeholder = folder ? '/sources/<name>' : 'https://github.com/…'; $('#src-note').hidden = !folder; return; }
   const seg = t.dataset?.seg; if (!seg) return;
@@ -1021,7 +1094,7 @@ document.addEventListener('keydown', (e) => { // 輸入法組字中的 Enter 不
   if (e.target.id !== 'input' || e.key !== 'Enter' || e.shiftKey) return;
   if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); send();
 });
-document.addEventListener('submit', (e) => { if (e.target.dataset.form !== 'kb') return; e.preventDefault(); S.kbQuery = $('#kb-q').value; S.kbHits = kbSearch(S.kbQuery); render(); });
+document.addEventListener('submit', (e) => { if (e.target.dataset.form === 'pull') { e.preventDefault(); return pullModel($('#pull-name').value || ''); } if (e.target.dataset.form !== 'kb') return; e.preventDefault(); S.kbQuery = $('#kb-q').value; S.kbHits = kbSearch(S.kbQuery); render(); });
 document.addEventListener('toggle', (e) => { const k = e.target.dataset?.key; if (!k) return; e.target.open ? S.open.add(k) : S.open.delete(k); }, true);
 
 function route() {
