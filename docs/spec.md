@@ -1,4 +1,4 @@
-# Agent 平台｜系統規劃書 v0.7
+# Agent 平台｜系統規劃書 v0.8
 
 > 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)；版本變更紀錄見第 9 節。
 
@@ -68,13 +68,13 @@ erDiagram
 |---|---|---|
 | Chat 模型 | 對話、RAG 回答、agent 規劃 | 4B–12B 量化，需支援 tool calling。暫定 `gemma4:12b`（見「P0 實測結果」） |
 | Vision 模型 | 圖片理解 | 可與 Chat 同一模型（若支援圖片） |
-| Embedding 模型 | RAG 向量化 | 小型專用模型，全系統只用一個 |
+| Embedding 模型 | RAG 向量化 | 小型專用模型，全系統只用一個。暫定 `embeddinggemma`（768 維，見「P0 實測結果」） |
 | STT 模型 | 語音轉文字 | Whisper 系列，需支援中英混合。暫定 `large-v3-turbo`（q5 量化，見「P0 實測結果」） |
 
 - 不採用中國廠商的模型（例如 Qwen、DeepSeek、bge），適用於所有角色。
 - 24GB 統一記憶體，Ollama 回報 GPU 可用約 17.8GB。原訂模型加 KV cache 控制在 10–12GB 內，但 `gemma4:12b` 實測會用到約 15GB，記憶體預算以 15GB 計。
 - 同時載入多個模型會吃記憶體。Ollama 會依 `OLLAMA_KEEP_ALIVE` 卸載閒置模型，Chat 與 Embedding 切換會有載入延遲，需實測調整。
-- 其餘型號（Vision、Embedding 與其維度）待 P0 實測後定案。所有型號都寫入設定檔，不寫死在程式。
+- Vision 待 P0 實測後定案。所有型號都寫入設定檔，不寫死在程式。
 - **模型能力標記**：設定檔中每個 Chat 模型標記 `tools`、`vision` 能力。選用不具備 `tools` 能力的模型時，Run 不提供工具定義、只做一次模型呼叫，前端在模型選單上標示；含圖片的訊息只能選擇具備 `vision` 能力的模型。
 - **Embedding 模型全系統唯一**：寫在設定檔，目前使用的模型與維度記錄在 `system_meta`。更換模型時，知識庫與所有附件片段一律重算。
 - Ollama 裝在 macOS 本機（才能用 Metal GPU），其餘服務走 Docker。
@@ -110,6 +110,21 @@ erDiagram
 
 - 未量化的 `large-v3-turbo`（1.6GB）沒有明顯較好，因此採用量化版。
 - 在 initial prompt 放入名詞清單只修正了少數錯誤。
+
+**P0 實測結果（Embedding，2026-12-27）**
+
+紀錄在 `api/tests/rag_eval/README.md`。語料是當時本機的 DevNote（舊版，11 篇筆記，切成 228 塊），題目 36 題，只用向量檢索。
+
+| 模型 | 第 1 名命中 | recall@5 | 可讀入長度 | 記憶體 |
+|---|---|---|---|---|
+| `embeddinggemma`（768 維） | 34/36 | 35/36 | 2,048 tokens | 0.68GB |
+| `nomic-embed-text-v2-moe`（768 維） | 31/36 | 35/36 | 512 tokens | 0.59GB |
+| `granite-embedding:278m`（768 維） | 29/36 | 34/36 | 512 tokens | 0.18GB |
+
+- 採用 `embeddinggemma`：另外兩個模型超過 512 tokens 就截斷，容不下 P3 所訂的切塊長度。
+- 228 塊的向量化約 5 秒；查詢與文件不需要加前綴。
+- 以上是在舊版的 DevNote 上比較的。更新到 19 篇（467 塊）後重跑 `embeddinggemma`，第 1 名命中 33/36、recall@5 35/36，結果幾乎不變。
+- 題目偏簡單，三者的 recall@5 都接近滿分，這次的結果不能當作 P3 的基準值。
 
 ## 4. 架構總覽
 
@@ -300,7 +315,7 @@ sequenceDiagram
 
 1. **取得來源**：git 類型 `git clone / pull` 到 `data/kb/`；folder 類型必須在 `docker-compose.yml` 中以唯讀方式掛載進 worker（例如 `/sources/<name>`），`kb_sources.uri` 記錄容器內路徑，因此新增 folder Source 需修改 compose 並重啟 worker。每個 Source 有自己的排除清單（存於 `kb_sources.config`），DevNote 預設排除 `README.md`、`CLAUDE.md`、`.obsidian/`。
 2. **解析**：讀取 `.md`，取 `# 標題` 與開頭的 `>` 引言作為文件摘要，解析 `##` / `###` 標題階層。**Category** 為筆記在 Source 內的資料夾路徑（例如 `🗃️資料庫系統/MongoDB`），取代 tags。`[[wikilink]]` 保留為純文字。
-3. **切塊**：依 `##` / `###` 標題切，每塊約 500–800 tokens、小幅重疊；程式碼區塊不可被切斷；每塊附 metadata（檔案路徑、Category、標題路徑、commit、mtime）。
+3. **切塊**：依 `##` / `###` 標題切，每塊約 500–800 tokens、小幅重疊（不得超過 Embedding 模型可讀入的長度，`embeddinggemma` 為 2,048 tokens，超過的部分會被截斷）；程式碼區塊不可被切斷；每塊附 metadata（檔案路徑、Category、標題路徑、commit、mtime）。
 4. **向量化**：由 `ingest` 佇列的 worker 呼叫 Ollama 的 embedding（全系統唯一模型），存入 pgvector。
 5. **檢索**：向量 top 20 + 關鍵字 top 20（見下方「中文關鍵字檢索」），以 RRF 合併，取前 5–6 塊（可選：再用 chat 模型重排）。
 6. **生成**：把片段以 `[1] [2]` 編號放入 prompt，要求回答引用編號；後端發出 `citation` 事件，前端顯示來源晶片，可點開看原文。
@@ -329,7 +344,7 @@ sequenceDiagram
 
 Run 流程在第 2 步前加入「（開啟自動檢索時）檢索知識庫」；prompt 順序變為 system + 歷史 + 附件內容 + 知識庫片段。
 
-**評測集**：在 `api/tests/rag_eval/` 維護 20–30 題「問題 → 應命中的筆記」，以 recall@5 量測。本階段先量出基準值，之後每次調整切塊或檢索參數都重跑並與基準值比較。
+**評測集**：在 `api/tests/rag_eval/` 維護「問題 → 應命中的筆記段落」，以 recall@5 量測。P0 已建立初版 36 題（由筆記標題寫成，筆記作者已看過），只涵蓋 19 篇筆記中的 10 篇，其餘待補。本階段以正式的切塊與檢索管線量出基準值，之後每次調整切塊或檢索參數都重跑並與基準值比較。
 
 **本階段加入的機制**：推論閘門加入最低優先序的「知識庫 ingest」。
 
@@ -689,7 +704,7 @@ Compose 服務（最終狀態）：
 2. **模型自行判斷是否使用工具**（ADR 0003）：每個 Run 都附上工具定義，小模型可能在不需要時呼叫工具、需要時卻直接回答；工具定義也會佔用上下文，可能讓一般回答變差。`gemma4:12b` 在 P0 的混合題目中達標；漏用集中在「我剛剛上傳的檔案在講什麼？」（6 次全部漏用，模型認為使用者沒有上傳），因此上傳檔的檔名需要出現在 prompt 中。更換模型或調整 prompt 後結果不理想時的退路，依序為：新對話的預設 Permission Ceiling 降為 L0、在 Permission Ceiling 加入「不使用工具」的選項、改回由使用者明確開啟工具。
 3. **記憶體壓力與讀入時間**：`gemma4:12b` 會用到約 15GB，再加上 embedding 模型與 whisper-server 會偏緊，需實測。RAG 片段、附件與長歷史會拉長等待第一個字的時間（約 225 tokens/s），需限制片段數與附件長度，舊圖片以文字佔位取代。
    - **待決**：目前的 prompt 順序是 system + 歷史 + 附件內容 + 知識庫片段。歷史每回合都會增加，排在它後面的全文附件因此可能每回合都要重新讀入（4k tokens 約 18 秒）；從最舊的訊息開始截斷，也會讓後面的快取失效。P1、P2 實作前需實測並決定順序與截斷方式。
-4. **檢索品質**：`ILIKE` 加上規則式抽詞能比對中文子字串，但中文 bigram 會帶入雜訊，權重也很粗略；以評測集量化，若關鍵字召回不足，先試模型抽關鍵字，再評估 pg_bigm。
+4. **檢索品質**：`ILIKE` 加上規則式抽詞能比對中文子字串，但中文 bigram 會帶入雜訊，權重也很粗略；以評測集量化，若關鍵字召回不足，先試模型抽關鍵字，再評估 pg_bigm。另外，問題與筆記用詞不同時（P0 實測：問「兩步驟驗證」，筆記寫「多因素驗證（MFA）」），向量檢索與關鍵字檢索都可能找不到。
 5. **安全**：sandbox 隔離、Workspace 路徑限制、核准機制、預覽防護，任何一項偷懶都可能讓 agent 動到不該動的檔案。sandbox 為了建立 namespace 需要額外的容器權限，設定錯誤反而會擴大風險；隔離方式在 P5 實測後定案。
 6. **Run 的暫停與續跑**：等待核准時要把 Run 的狀態完整寫入 DB，核准後再從 `steps` 重建上下文，實作比單一迴圈複雜，需要測試中斷與續跑的各種情境。
 7. **模型選型**：Chat 模型暫定 `gemma4:12b`，尚未與較小的 `gemma4:e4b` 比較；vision 仍待實測。
@@ -698,11 +713,17 @@ Compose 服務（最終狀態）：
 
 ## 8. 下一步
 
-- 完成其餘的 P0 實測並回填第 3 節：vision、embedding 模型、多個模型同時執行的記憶體；視需要比較 `gemma4:e4b`。
-- 撰寫 RAG 評測集的題目與標準答案。
+- 完成其餘的 P0 實測並回填第 3 節：vision、多個模型同時執行的記憶體；視需要比較 `gemma4:e4b`。
+- 為評測集尚未涵蓋的 9 篇筆記補上題目（`api/tests/rag_eval/questions.json`）。
 - 之後可再細化：API 請求 / 回應 schema、資料表 DDL、工具定義與 prompt。
 
 ## 9. 版本變更紀錄
+
+**v0.8**
+
+- 回填 Embedding 的 P0 實測結果：Embedding 模型暫定 `embeddinggemma`（768 維）。
+- 切塊長度不得超過 Embedding 模型可讀入的長度。
+- 評測集建立初版 36 題，命中單位由整篇筆記改為段落。
 
 **v0.7**
 
