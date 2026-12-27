@@ -73,4 +73,5 @@
 
 - 較小的模型（small、medium）。
 - 較長的錄音（接近 2 分鐘的上限）、其他語者與收音環境。
-- 與 Chat 模型同時執行時的記憶體與速度。
+
+與 Chat 模型、Embedding 模型同時執行的結果見 [memory.gemma4_12b.md](../tool_eval/results/memory.gemma4_12b.md)。
