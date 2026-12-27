@@ -5,6 +5,7 @@
   python3 run.py report --mode quick   重新產生報告
   python3 run.py review --model NAME   產生盲測檔：附工具前後的一般回答
   python3 run.py score-review --model NAME   統計盲測結果
+  review 與 score-review 給兩個 --model 時，改為比較兩個模型的一般回答
 """
 from __future__ import annotations
 
@@ -372,40 +373,54 @@ def detail(model: str, rows: list[dict], by_id: dict) -> list[str]:
 
 # ── 品質盲測 ────────────────────────────────────────────
 
-def pairs(model: str):
-    rows = {(r["id"], r["condition"]): r for r in judged(model, "full")[1] if r["repeat"] == 1}
+def first_rows(model: str) -> dict:
+    return {(r["id"], r["condition"]): r for r in judged(model, "full")[1] if r["repeat"] == 1}
+
+
+def pairs(model: str, other: str | None = None):
+    """同一題的兩個回答。只給 model：附工具前後；再給 other：兩個模型，都附上 L1 的工具定義。"""
+    rows, others = first_rows(model), first_rows(other) if other else {}
     for q in QUESTIONS:
-        a, b = rows.get((q["id"], "none")), rows.get((q["id"], "L1"))
+        a = rows.get((q["id"], "L1" if other else "none"))
+        b = (others if other else rows).get((q["id"], "L1"))
         if q["need"] == "none" and a and b and a["outcome"] == b["outcome"] == "direct":
-            swap = random.Random(f"{model}:{q['id']}").random() < 0.5  # 順序固定但不寫在檔案裡
+            seed = f"{model}:{other}:{q['id']}" if other else f"{model}:{q['id']}"
+            swap = random.Random(seed).random() < 0.5  # 順序固定但不寫在檔案裡
             yield q, (b, a) if swap else (a, b), swap
 
 
-def review(model: str) -> None:
-    path = RESULTS / f"review.{slug(model)}.md"
+def review_path(model: str, other: str | None) -> Path:
+    return RESULTS / f"review.{slug(model)}{'-vs-' + slug(other) if other else ''}.md"
+
+
+def review(model: str, other: str | None = None) -> None:
+    path = review_path(model, other)
     if path.exists():
         sys.exit(f"{path.name} 已存在，為避免蓋掉已填的答案，請先移走或刪除")
-    items = list(pairs(model))
+    items = list(pairs(model, other))
     if not items:
         sys.exit("沒有可比較的回答，請先用 --mode full 跑完這個模型")
-    out = [f"# 一般回答品質盲測：{model}", "", "A 與 B 其中一個有附工具定義，順序隨機。每題在「較好：」後面填 A、B 或 平手。", ""]
+    what = f"A 與 B 分別是 {model} 與 {other} 的回答（都附上工具定義）" if other else "A 與 B 其中一個有附工具定義"
+    out = [f"# 一般回答品質盲測：{model}" + (f" 與 {other}" if other else ""), "",
+           f"{what}，順序隨機。每題在「較好：」後面填 A、B 或 平手。", ""]
     for q, (a, b), _ in items:
         out += [f"## {q['id']} {q['text']}", "", "較好：", "", "### A", "", a["content"].strip(), "", "### B", "", b["content"].strip(), "", "---", ""]
     path.write_text("\n".join(out), encoding="utf-8")
     print(f"已產生 {path}（{len(items)} 題），填完後執行 score-review")
 
 
-def score_review(model: str) -> None:
-    text = (RESULTS / f"review.{slug(model)}.md").read_text(encoding="utf-8")
-    tally = {"有附工具較好": 0, "沒附工具較好": 0, "平手": 0, "未填": 0}
-    for q, _, swap in pairs(model):
+def score_review(model: str, other: str | None = None) -> None:
+    text = review_path(model, other).read_text(encoding="utf-8")
+    second, first = (f"{other} 較好", f"{model} 較好") if other else ("有附工具較好", "沒附工具較好")
+    tally = {second: 0, first: 0, "平手": 0, "未填": 0}
+    for q, _, swap in pairs(model, other):
         found = re.search(rf"^## {q['id']} .*?^較好：[ \t]*(\S*)", text, re.S | re.M)
         ans = found.group(1).upper() if found else ""
         if ans in ("A", "B"):
-            tally["有附工具較好" if (ans == "A") == swap else "沒附工具較好"] += 1
+            tally[second if (ans == "A") == swap else first] += 1
         else:
             tally["平手" if ans == "平手" else "未填"] += 1
-    print(f"{model}：" + "、".join(f"{k} {v}" for k, v in tally.items()))
+    print((f"{model} 與 {other}" if other else model) + "：" + "、".join(f"{k} {v}" for k, v in tally.items()))
 
 
 def main() -> None:
@@ -417,9 +432,9 @@ def main() -> None:
     p.add_argument("--model", action="append", help="只跑指定的模型，可重複；預設為 config.json 的全部模型")
     a = p.parse_args()
     if a.command in ("review", "score-review"):
-        if not a.model or len(a.model) != 1:
-            p.error("請用 --model 指定一個模型")
-        return review(a.model[0]) if a.command == "review" else score_review(a.model[0])
+        if not a.model or len(a.model) > 2:
+            p.error("請用 --model 指定一個模型，或指定兩個模型來互相比較")
+        return (review if a.command == "review" else score_review)(*a.model)
     if a.command == "run":
         try:
             api("/api/version")

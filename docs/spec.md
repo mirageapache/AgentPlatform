@@ -1,4 +1,4 @@
-# Agent 平台｜系統規劃書 v0.11
+# Agent 平台｜系統規劃書 v0.12
 
 > 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)；版本變更紀錄見第 9 節。
 
@@ -66,8 +66,8 @@ erDiagram
 
 | 角色 | 用途 | 選型原則 |
 |---|---|---|
-| Chat 模型 | 對話、RAG 回答、agent 規劃 | 4B–12B 量化，需支援 tool calling。暫定 `gemma4:12b`（見「P0 實測結果」） |
-| Vision 模型 | 圖片理解 | 與 Chat 同一模型（`gemma4:12b`，見「P0 實測結果」） |
+| Chat 模型 | 對話、RAG 回答、agent 規劃 | 4B–12B 量化，需支援 tool calling。預設 `gemma4:e4b`；`gemma4:12b` 為可選的備用模型（見「P0 實測結果」） |
+| Vision 模型 | 圖片理解 | 由 Chat 模型兼任，不另外載入模型；含圖片的訊息建議使用 `gemma4:12b`（見「P0 實測結果」） |
 | Embedding 模型 | RAG 向量化 | 小型專用模型，全系統只用一個。暫定 `embeddinggemma`（768 維，見「P0 實測結果」） |
 | STT 模型 | 語音轉文字 | Whisper 系列，需支援中英混合。暫定 `large-v3-turbo`（q5 量化，見「P0 實測結果」） |
 
@@ -75,7 +75,7 @@ erDiagram
 - 24GB 統一記憶體，Ollama 回報 GPU 可用約 17.8GB。原訂模型加 KV cache 控制在 10–12GB 內，但 `gemma4:12b` 實測最高用到 16.3GB，記憶體預算以 17GB 計。
 - 同時載入多個模型會吃記憶體。Ollama 會依 `OLLAMA_KEEP_ALIVE` 卸載閒置模型，Chat 與 Embedding 切換會有載入延遲，需實測調整。
 - 所有型號都寫入設定檔，不寫死在程式。
-- **模型能力標記**：設定檔中每個 Chat 模型標記 `tools`、`vision` 能力。選用不具備 `tools` 能力的模型時，Run 不提供工具定義、只做一次模型呼叫，前端在模型選單上標示；含圖片的訊息只能選擇具備 `vision` 能力的模型。
+- **模型能力標記**：每個 Chat 模型標記 `tools`、`vision` 能力，初值取自 Ollama 回報的能力，可在 `/settings` 修改（見 P1「模型管理」）。選用不具備 `tools` 能力的模型時，Run 不提供工具定義、只做一次模型呼叫，前端在模型選單上標示；含圖片的訊息只能選擇具備 `vision` 能力的模型。
 - **Embedding 模型全系統唯一**：寫在設定檔，目前使用的模型與維度記錄在 `system_meta`。更換模型時，知識庫與所有附件片段一律重算。
 - Ollama 裝在 macOS 本機（才能用 Metal GPU），其餘服務走 Docker。
 - Ollama 不提供語音轉文字，STT 另以 whisper.cpp 的 `whisper-server` 跑在 macOS 本機（同樣能用 Metal）。它會常駐載入模型，不像 Ollama 會自動卸載，需把它的記憶體算進預算（`large-v3-turbo` q5 量化版實測約 0.8GB）。
@@ -94,6 +94,7 @@ erDiagram
 | 讀入速度 | 沒有快取可用時約 225 tokens/s：12k tokens 的 prompt 要等約 54 秒才開始回答 |
 
 - **`num_ctx` 以 16384 為目標**：單獨執行時記憶體放得下，與 embedding 模型、whisper-server 同時執行也放得下（見下方）。
+- 以上是 `gemma4:12b` 的結果；之後與 `gemma4:e4b` 比較，預設 Chat 模型改為 `gemma4:e4b`（見「`gemma4:e4b` 與 `gemma4:12b` 的比較」）。
 - **prompt 長度的主要限制是讀入時間**，不是記憶體。開頭與前次相同的部分可以重用快取，因此不變的內容應放在前面。
 - 工具判斷只測了模型的第一次回應，多個 Step 的穩定度要到 P4 驗證。
 
@@ -152,8 +153,29 @@ erDiagram
 | 讀入時間 | 0.7–4.7 秒；對同一張圖繼續提問時約 0.1 秒 |
 
 - Chat 模型同時擔任 Vision 模型，不另外載入模型。
+- 同一批題目 `gemma4:e4b` 只有 8 題正確、2 題部分正確、5 題錯誤，含圖片的訊息建議使用 `gemma4:12b`。
 - 錯誤的一題是 1920×1080 畫面角落的小字，模型把版本號讀錯，而且沒有表示看不清楚；同一段文字裁切成小圖時讀得正確。
 - 照片、手寫與翻拍沒有測。
+
+**P0 實測結果（`gemma4:e4b` 與 `gemma4:12b` 的比較，2026-12-27）**
+
+紀錄在 `api/tests/tool_eval/results/compare.gemma4_e4b.md`。
+
+| 項目 | `gemma4:12b` | `gemma4:e4b` |
+|---|---|---|
+| 工具判斷：誤用率、格式錯誤率（L1） | 0/60、0/59 | 0/60、0/60 |
+| 工具判斷：漏用率（L0 / L1，門檻 20%） | 18% / 7% | 15% / 18% |
+| 其中寫檔案的漏用（L1） | 0/14 | 4/15 |
+| 一般回答盲測（20 題，使用者評分） | 5 題較好 | 5 題較好（9 題平手、1 題未填） |
+| 圖片理解（15 題） | 13 題正確 | 8 題正確 |
+| 生成速度 | 30–40 tokens/s | 65–91 tokens/s |
+| 讀入約 12k tokens 的 prompt | 54 秒 | 12 秒 |
+| 記憶體最高值 | 16.3GB | 16.4GB |
+
+- **預設 Chat 模型的初值為 `gemma4:e4b`**（使用者可在 `/settings` 更換，見 P1「模型管理」）：一般回答品質相當，生成快約 2 倍、讀入長 prompt 快約 4 倍，緩解了 prompt 讀入時間的限制。
+- **`gemma4:12b` 為可選的備用模型**，定位是需要較深入思考或較高可靠度時使用：圖片理解與寫檔案的工具判斷實測較好；一般回答的盲測則沒有差別，`think` 模式也還沒有實測。
+- 兩個模型的記憶體最高值相同，無法同時留在記憶體；切換模型時需要重新載入（約 4 秒）。
+- `gemma4:e4b` 在 L1 仍達標，新對話的預設 Permission Ceiling 維持 L1，但漏用率離門檻很近。
 
 ## 4. 架構總覽
 
@@ -225,6 +247,7 @@ flowchart LR
 **對話功能**
 
 - 串流、停止、重新生成、編輯後重送、自動產生標題、中途切換模型（下一個 Run 生效）。
+- 新對話使用預設 Chat 模型，可在 `ModelPicker` 改用其他已啟用的 Chat 模型（例如 `gemma4:12b`）。預設 Chat 模型由使用者在 `/settings` 設定，初值為 `gemma4:e4b`。
 - 輸出為 Markdown 富文字、程式碼區塊、表格、Mermaid 圖。
 
 **Run 執行模型**
@@ -257,7 +280,21 @@ Run 流程（P1 版本，之後的階段會在第 2、4 步加入檢索與工具
 - Celery 工作在取得時就 ack（不使用 `acks_late`），因此 worker 崩潰時工作不會被重送；改由失聯回收把 Run 標為失敗，使用者再重新生成。
 - 以上數值皆為初值。
 
-**本階段用到的資料表**：`conversations`、`messages`、`runs`、`steps`（每個 Run 一個 `model_call` Step）、`system_meta`。
+**模型管理**（ADR 0004）
+
+在 `/settings` 管理這台電腦上的地端模型，之後有新模型釋出時可以直接下載使用，不必修改設定檔。
+
+- **列出已安裝的模型**：來源是 Ollama 的模型清單，顯示名稱、檔案大小、Ollama 回報的能力（`tools` / `vision` / embedding）與是否已載入記憶體。
+- **下載**：輸入 Ollama 模型庫的模型名稱（例如 `gemma4:e4b`）下載，顯示進度，可以取消；同時顯示磁碟剩餘空間。
+- **移除**：刪除模型檔。Embedding 模型、預設 Chat 模型、進行中的 Run 正在使用的模型不可移除；要移除預設 Chat 模型，需先把預設改成另一個模型。對話原本選用的模型被移除後，改用預設 Chat 模型。
+- **預設 Chat 模型可以更換**：使用者依自己的需求，把任何一個已啟用、已安裝的 Chat 模型設為預設，存於 `system_meta` 的 `default_chat_model`，從下一個新對話開始生效；既有的對話維持各自選用的模型。
+- **每個 Chat 模型的設定**：是否顯示在 `ModelPicker`、能力標記、`num_ctx`。能力標記的初值取自 Ollama，使用者可以修改。這些設定存於 `model_settings`，設定檔只提供初值（預設 Chat 模型、Embedding 模型、預設的 `num_ctx`）。
+- **新下載的模型標示為「未實測」**：Ollama 回報的能力不代表工具判斷可靠。設為預設 Chat 模型之前，建議先跑 `api/tests/tool_eval/`；新對話的預設 Permission Ceiling（L1）是依實測過的模型決定的。
+- **Embedding 模型不在這裡切換**：它全系統唯一，更換需要重算所有向量，是另一個獨立的操作。STT 模型不由 Ollama 管理，也不在這裡。
+- **模型管理不是推論**，不經過推論閘門。清單、下載與移除由 api 透過 `services/ollama_client.py` 直接呼叫 Ollama；下載進度以 SSE 回傳，連線中斷時下載隨之取消，重新下載會從已完成的部分接續。
+- **切換 Chat 模型時先卸載前一個**：兩個 Chat 模型的記憶體最高值都約 16GB，不能同時留在記憶體。做法與是否需要設定 `OLLAMA_MAX_LOADED_MODELS` 待實測。
+
+**本階段用到的資料表**：`conversations`、`messages`、`runs`、`steps`（每個 Run 一個 `model_call` Step）、`system_meta`、`model_settings`。
 
 **驗收**：能穩定多輪對話、可停止、重新整理後可接續進行中的 Run、可載入歷史；強制終止 worker 後，Run 會被標為失敗，對話可繼續使用。
 
@@ -269,6 +306,7 @@ Run 流程（P1 版本，之後的階段會在第 2、4 步加入檢索與工具
 
 - 只有「最近一則帶圖片的 user 訊息」送出原圖；更早的圖片改成文字佔位，例如 `[圖片：screenshot.png]`。模型對舊圖片的理解已保存在它當時的回覆裡。
 - 含圖片的訊息只能選擇具備 `vision` 能力的模型。
+- P0 實測中 `gemma4:e4b` 的圖片理解明顯不如 `gemma4:12b`。含圖片的訊息是否自動改用 `gemma4:12b`、或只在 `ModelPicker` 提示，於本階段實作時決定。
 - 大圖會被縮小後才交給模型（P0 實測：一張圖最多約 1,100 tokens），整個螢幕的截圖裡的小字可能讀錯。是否在 `Composer` 提示使用者裁切、或提供裁切功能，於本階段實作時決定。
 
 **文件解析**
@@ -522,7 +560,7 @@ flowchart LR
 
 **服務職責**
 
-- **api**：處理 HTTP 請求、寫入 DB、排入工作、把 Run 事件轉成 SSE、提供 Workspace 檔案與上傳檔的預覽和下載。除了查詢模型清單外，不直接呼叫 Ollama。
+- **api**：處理 HTTP 請求、寫入 DB、排入工作、把 Run 事件轉成 SSE、提供 Workspace 檔案與上傳檔的預覽和下載。除了模型管理（清單、下載、移除）外，不直接呼叫 Ollama，也不做推論。
 - **worker**：執行所有 Run（只有一個 Step 的問答也一樣）、附件處理與知識庫 ingest。Celery 分成 `runs`、`attachments`、`ingest` 三個佇列，各由獨立的 worker 服務消費（同一映像），任一種工作大量湧入都不會佔滿其他工作的 worker。
 - **beat**：Celery beat，定期排入失聯 Run 回收、未送出附件清理等工作。
 - **sandbox**：只接在 `sandbox` 網路，以 HTTP 接收要執行的程式碼；每次執行只看得到目標 Workspace（ADR 0001）。
@@ -572,7 +610,10 @@ api/app/
 | GET | /api/runs/{id} | Run 狀態與 Steps | P1 |
 | GET | /api/runs/{id}/events | SSE Run 事件（支援 `Last-Event-ID`） | P1 |
 | POST | /api/runs/{id}/cancel | 取消 Run | P1 |
-| GET | /api/models | 模型清單與能力（`tools` / `vision`） | P1 |
+| GET | /api/models | 已安裝的模型清單：大小、能力（`tools` / `vision`）、是否啟用、是否為預設、是否已實測 | P1 |
+| PATCH | /api/models/{name} | 修改模型設定：是否啟用、能力標記、`num_ctx`、設為預設 Chat 模型 | P1 |
+| POST | /api/models/pull | 下載模型，以 SSE 回傳進度 | P1 |
+| DELETE | /api/models/{name} | 移除模型；Embedding 模型、預設 Chat 模型或使用中的模型回 409 | P1 |
 | POST | /api/uploads | 上傳圖片 / 文件，必須指定 `conversation_id`（文件於背景解析） | P2 |
 | GET | /api/uploads/{id} | 查詢附件與解析狀態；預覽 / 下載（安全規則見 6.4） | P2 |
 | POST | /api/stt | 上傳音檔，回傳辨識文字 | P2 |
@@ -612,7 +653,8 @@ api/app/
 | messages | id, conversation_id (FK), role, content, status (streaming / complete / error / cancelled), superseded_at (nullable), model, meta (jsonb：citations、tokens/s、耗時), created_at | P1 |
 | runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, status (queued / running / awaiting_approval / done / failed / cancelled), error, heartbeat_at (nullable), created_at, finished_at | P1 |
 | steps | id, run_id (FK), step_no, type (model_call / tool_call), tool_name, tool_level, input (jsonb), output (jsonb), status (pending_approval / approved / rejected / running / ok / failed), rejection_reason, duration_ms, created_at | P1 |
-| system_meta | key, value（例如 `embedding_model`、`embedding_dim`；P4 起加入 `default_workspace_id`、`default_permission_ceiling`） | P1 |
+| model_settings | name (PK，Ollama 的模型名稱), enabled (bool：是否顯示在 `ModelPicker`), tools (bool), vision (bool), num_ctx, verified (bool：是否通過工具判斷實測), created_at | P1 |
+| system_meta | key, value（例如 `embedding_model`、`embedding_dim`、`default_chat_model`；P4 起加入 `default_workspace_id`、`default_permission_ceiling`） | P1 |
 | attachments | id, conversation_id (FK), message_id (FK, nullable：送出前尚未綁定訊息), kind (image / document), path, mime, size, sha256, parse_status (pending / done / failed / unsupported), text_path (解析後的 Markdown), workspace_copy_path (nullable), token_count, created_at | P2 |
 | attachment_excerpts | id, attachment_id (FK), chunk_index, content, token_count, embedding (vector(N)) | P2 |
 | kb_sources | id, name, type (git / folder), uri, branch, last_commit, last_synced_at, status, config (jsonb：排除清單等) | P3 |
@@ -654,7 +696,7 @@ api/app/
 | 路由 | 內容 | 階段 |
 |---|---|---|
 | /chat/:id? | 對話主畫面（側邊欄歷史 + 訊息區 + 輸入區）。Run 使用工具時，訊息中會顯示 Step 時間軸、核准與 Artifact；可展開對話設定與 Workspace 的檔案樹 | P1（工具相關部分 P4–P5） |
-| /settings | 模型、參數、system prompt、主題；P4 起加入新對話的 Workspace（自動建立或指定）與預設 Permission Ceiling | P1 |
+| /settings | 模型管理（已安裝的模型、下載、移除、預設 Chat 模型）、參數、system prompt、主題；P4 起加入新對話的 Workspace（自動建立或指定）與預設 Permission Ceiling | P1 |
 | /knowledge | Knowledge Source 管理、同步狀態、檢索測試 | P3 |
 | /workspaces | Workspace 管理（列出各自綁定的對話）、Allowlist Rule 設定 | P4–P5 |
 
@@ -662,7 +704,7 @@ api/app/
 
 | 階段 | 元件 |
 |---|---|
-| P1 | `ConversationList`、`MessageList`、`MessageItem`（Markdown 渲染）、`Composer`（多行輸入、送出 / 停止）、`ModelPicker`（標示 `tools` / `vision` 能力；訊息含圖片時只能選具備 `vision` 的模型） |
+| P1 | `ConversationList`、`MessageList`、`MessageItem`（Markdown 渲染）、`Composer`（多行輸入、送出 / 停止）、`ModelPicker`（只列出已啟用的 Chat 模型，標示 `tools` / `vision` 能力；訊息含圖片時只能選具備 `vision` 的模型）、`ModelManager`（`/settings` 的模型管理） |
 | P2 | `Composer` 加入圖片 / 文件預覽、拖曳 / 貼上、錄音；`VoiceRecorder`（錄音、計時、上限自動停止） |
 | P3 | `CitationChip` |
 | P4 | `ConversationSettings`（Workspace 名稱與資料夾路徑、第一則訊息前可改綁、Permission Ceiling、自動檢索開關）、`RunTimeline`（嵌在 `MessageItem` 內）、`FileTree` |
@@ -685,7 +727,7 @@ api/app/
 ### 6.7 併發與設定
 
 - **推論閘門**：單機 GPU 只適合低併發。以 Redis 實作跨行程的推論閘門（同時推論數預設 1–2），以單次模型呼叫為單位取得與釋放。完整優先序為：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest（embedding）。附件處理排在後續的模型呼叫之前，因為文件解析完成前使用者無法送出訊息。排隊中的 Run 發出 `queued` 事件回報排隊狀態。
-- **設定集中管理**：模型名稱與能力標記、`num_ctx`、temperature、檢索參數（含關鍵字權重與停用詞）、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限、新對話的預設 Permission Ceiling、heartbeat 與失聯回收門檻、未送出附件的保留時間。
+- **設定集中管理**：預設 Chat 模型與 Embedding 模型的名稱、預設的 `num_ctx`（各模型的設定可在 `/settings` 修改，存於 `model_settings`）、temperature、檢索參數（含關鍵字權重與停用詞）、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限、新對話的預設 Permission Ceiling、heartbeat 與失聯回收門檻、未送出附件的保留時間。
 
 ### 6.8 專案結構與部署
 
@@ -738,18 +780,24 @@ Compose 服務（最終狀態）：
 4. **檢索品質**：`ILIKE` 加上規則式抽詞能比對中文子字串，但中文 bigram 會帶入雜訊，權重也很粗略；以評測集量化，若關鍵字召回不足，先試模型抽關鍵字，再評估 pg_bigm。另外，問題與筆記用詞不同時（P0 實測：問「兩步驟驗證」，筆記寫「多因素驗證（MFA）」），向量檢索與關鍵字檢索都可能找不到。
 5. **安全**：sandbox 隔離、Workspace 路徑限制、核准機制、預覽防護，任何一項偷懶都可能讓 agent 動到不該動的檔案。sandbox 為了建立 namespace 需要額外的容器權限，設定錯誤反而會擴大風險；隔離方式在 P5 實測後定案。
 6. **Run 的暫停與續跑**：等待核准時要把 Run 的狀態完整寫入 DB，核准後再從 `steps` 重建上下文，實作比單一迴圈複雜，需要測試中斷與續跑的各種情境。
-7. **模型選型**：Chat 模型暫定 `gemma4:12b`，尚未與 `gemma4:e4b` 比較。`gemma4:e4b` 的模型檔（9.5GB）比 `gemma4:12b`（7.7GB）大，不一定比較省記憶體。Vision 只測了電腦畫面的截圖，照片與手寫的辨識能力未知。
+7. **模型選型**：預設的 `gemma4:e4b` 在 L1 的漏用率是 18%，離 20% 的門檻很近；寫檔案時有「說要存檔卻沒有呼叫工具」的情況（4/15），P5 需要偵測並重試，必要時改用 `gemma4:12b`。`gemma4:e4b` 的圖片理解明顯較差。Vision 只測了電腦畫面的截圖，照片與手寫的辨識能力未知。使用者自行下載的模型沒有經過實測，工具判斷可能不可靠。
 8. **語音辨識品質**：P0 實測中，部分技術名詞（Docker Compose、PostgreSQL）每次都辨識錯，換成未量化的模型或加入名詞清單都沒有解決；簡繁轉換也可能轉錯詞。以「先填入輸入框讓使用者修改」降低影響，必要時加上辨識後的取代表。
 9. **文件解析品質**：MarkItDown 對 PDF 的標題與表格還原有限，若 P2 實測不足，PDF 改用 `pymupdf4llm`（AGPL 授權）或 Docling（較重、較慢）。
 
 ## 8. 下一步
 
-- P0 的驗收項目都已實測並回填第 3 節。尚未做的選項：與 `gemma4:e4b` 比較、以照片與手寫測試 vision。
+- P0 的驗收項目都已實測並回填第 3 節。尚未做的選項：以照片與手寫測試 vision、實測 `think` 模式。
 - 開始 P1。啟動 Docker 的服務後，重測所有服務同時執行的記憶體。
 - P1 實作前決定 prompt 的順序與截斷方式（見第 7 節第 3 點）。
 - 之後可再細化：API 請求 / 回應 schema、資料表 DDL、工具定義與 prompt。
 
 ## 9. 版本變更紀錄
+
+**v0.12**
+
+- 預設 Chat 模型由暫定的 `gemma4:12b` 改為 `gemma4:e4b`，`gemma4:12b` 保留為可選的備用模型；回填兩者的比較結果。
+- P1 新增「模型管理」：在 `/settings` 列出、下載、移除本機的 Ollama 模型，並設定各模型的能力標記；預設 Chat 模型由使用者設定（ADR 0004）。新增 `model_settings` 資料表與對應的 API。
+- 含圖片的訊息建議使用 `gemma4:12b`，處理方式待 P2 實作時決定。
 
 **v0.11**
 

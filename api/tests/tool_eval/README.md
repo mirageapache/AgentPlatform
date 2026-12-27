@@ -64,6 +64,13 @@ P0 的一部分，也是 ADR 0003 的前提：每個 Run 都附上工具定義�
    python3 run.py score-review --model gemma4:12b
    ```
 
+   要比較兩個模型的回答品質時，給兩個 `--model`（兩個模型都要先跑完完整模式）。比較的是兩者附上 L1 工具定義時的回答：
+
+   ```bash
+   python3 run.py review --model gemma4:12b --model gemma4:e4b
+   python3 run.py score-review --model gemma4:12b --model gemma4:e4b
+   ```
+
 5. 把 `results/` 整個 commit 進版控。這是 P0 的實測紀錄，回填規格第 3 節時會用到。
 
 其他用法：

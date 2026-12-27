@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 文件與寫作慣例
 
 - [CONTEXT.md](CONTEXT.md) 是術語表。文件與程式命名一律使用其中的術語，並避開每個術語下 `_Avoid_` 列出的說法（例如不說「任務 / Task」而說 Conversation 或 Run；不說「tag」而說 Category；不說「RAG」指稱自動檢索而說 Auto Retrieval）。
-- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.11，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
+- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.12，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
 - [docs/adr/](docs/adr/) 存放架構決策紀錄，檔名 `NNNN-kebab-case.md`，格式為：標題、背景與決定、`## Considered Options`、`## Consequences`。推翻或新增重大決策時寫新的 ADR，並在 spec 中引用（例如「（ADR 0001）」）。
 - 文件以繁體中文撰寫，技術名詞保留英文。
 
@@ -36,7 +36,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - worker 定期更新 `runs.heartbeat_at`，beat 把失聯的 Run 標為 `failed`。Celery 不用 `acks_late`；Step 狀態一律以條件式 `UPDATE ... WHERE status = ...` 推進，保證工具呼叫只執行一次。
 - Celery 佇列分 `runs`、`attachments`、`ingest`，各由獨立的 worker 服務消費。Redis 推論閘門跨行程、以單次模型呼叫為單位取得與釋放，有優先序：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest。
 
-**單一出入口原則**：`services/ollama_client.py` 是唯一呼叫 Ollama 的地方，`services/stt_client.py` 是唯一呼叫 whisper-server 的地方，`services/parsers/` 對外只提供 `parse(file) -> Markdown`。api 除了查模型清單外不直接呼叫 Ollama。
+**單一出入口原則**：`services/ollama_client.py` 是唯一呼叫 Ollama 的地方，`services/stt_client.py` 是唯一呼叫 whisper-server 的地方，`services/parsers/` 對外只提供 `parse(file) -> Markdown`。api 除了模型管理（清單、下載、移除）外不直接呼叫 Ollama，也不做推論。
 
 **安全邊界**（不可放寬）：
 - 工具分級 L0 唯讀 / L1 寫入 Workspace / L2 執行程式。等級屬於工具本身；超過對話 Permission Ceiling 的工具定義不提供給模型，模型不具備 `tools` 能力時不提供任何工具定義。
@@ -48,7 +48,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **其他跨模組約束**：
 - Embedding 模型全系統唯一，記錄於 `system_meta`；更換時 `kb_chunks` 與 `attachment_excerpts` 全部重算。向量維度不寫死。
-- 模型名稱、能力標記（`tools` / `vision`）、`num_ctx` 等寫在設定檔，不寫死在程式。
+- 模型名稱、能力標記（`tools` / `vision`）、`num_ctx` 等不寫死在程式：設定檔提供初值，各模型的設定由使用者在 `/settings` 管理並存於 `model_settings`（ADR 0004）。預設 Chat 模型由使用者設定，初值是 `gemma4:e4b`，`gemma4:12b` 為可選的備用模型。
 - 訊息為線性結構；重新生成 / 編輯後重送以 `superseded_at` 軟刪除，被取代的訊息不進 prompt 歷史；已寫入 Workspace 的 Artifact 不還原。
 - 每個對話都綁定一個 Workspace：建立對話時自動建立（或使用設定中指定的），第一則訊息後鎖定。api 對 `workspace/` 唯讀，資料夾的建立與刪除由 worker 執行。
 - Auto Retrieval 適用於所有對話（每個對話一個開關，預設開），在 Run 開始前檢索一次；`search_notes` 工具與它並存，同一個 Run 已放進 prompt 的片段不重複回傳。
