@@ -1,4 +1,4 @@
-# Agent 平台｜系統規劃書 v0.14
+# Agent 平台｜系統規劃書 v0.15
 
 > 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)；版本變更紀錄見第 9 節。
 
@@ -140,7 +140,7 @@ erDiagram
 | 語音辨識 8 段 | 單獨 5.1 秒；同時進行時 6.9 秒 |
 
 - **放得下，但很緊**：Docker 的服務還沒算進去。P1 建立服務後要重測，並限制 Docker Desktop 的記憶體上限。
-- 生成與向量化同時進行時，兩者都慢約一半，因此知識庫 ingest 必須經過推論閘門，且優先序最低。
+- 生成與向量化同時進行時，兩者都慢約一半，因此知識庫 ingest 必須先取得推論名額，且優先序最低。
 
 **P0 實測結果（Vision，2026-12-27）**
 
@@ -189,7 +189,7 @@ flowchart LR
 
     subgraph docker["Docker"]
         api["FastAPI api"]
-        redis[("Redis<br/>(佇列 / 事件 Streams / 推論閘門)")]
+        redis[("Redis<br/>(佇列 / 事件 Streams / 推論名額)")]
         worker["Celery worker<br/>(runs 佇列)"]
         beat["Celery beat<br/>(失聯回收)"]
         pg[("PostgreSQL + pgvector")]
@@ -260,7 +260,7 @@ Run 流程（P1 版本，之後的階段會在第 2、4 步加入檢索與工具
 
 1. 存 user 訊息，建立 Run（`queued`）並排入 `runs` 佇列；worker 取得後轉為 `running`（見「Run 的狀態轉換」）
 2. 組 prompt：system + 歷史，依 token 預算截斷最舊的訊息（見「Prompt 的順序與快取」）
-3. 取得推論閘門，串流呼叫 Ollama
+3. 取得推論名額，串流呼叫 Ollama
 4. 將 token 等事件發布到 Redis Stream
 5. 完成後存 assistant 訊息與耗時、tokens/s，第一個 Run 完成後產生標題
 
@@ -286,11 +286,11 @@ Ollama 會重用與前一次請求開頭相同的部分，只重新讀入不同�
 - 訊息結構為線性。編輯第 k 則等於把 k 之後的所有訊息標為被取代，再以新內容建立 Run；重新生成等於把最後一則 assistant 訊息標為被取代，再建立 Run。
 - 被取代的訊息採軟刪除（`superseded_at`），不納入 prompt 歷史。之後若改成分支樹，只需加上 `parent_id` 做遷移。
 
-**推論閘門（P1 版本）**：以 Redis 實作跨行程的閘門，限制同時推論數（初值 1）。排隊中的 Run 發出 `queued` 事件回報排隊位置。優先序在 P2 加入。
+**推論名額（P1 版本）**：以 Redis 實作，跨行程共用，限制同時推論數（名額初值 1）。排隊中的 Run 發出 `queued` 事件回報排隊位置。優先序在 P2 加入。
 
 **失聯回收與不重複執行**
 
-- api 排入 Run 時把 `runs.heartbeat_at` 設為現在。worker 取得工作後每 10 秒更新一次，排隊等待推論閘門時也要更新。
+- api 排入 Run 時把 `runs.heartbeat_at` 設為現在。worker 取得工作後每 10 秒更新一次，排隊等待推論名額時也要更新。
 - beat 每分鐘檢查一次，下列 Run 會被標為 `failed`（`error = worker_lost`）、發布 `error` 事件，對話隨即解除鎖定：
   - `running` 的 Run：`heartbeat_at` 超過 60 秒未更新。
   - `queued` 的 Run：`heartbeat_at` 超過 10 分鐘未更新。
@@ -317,8 +317,8 @@ Run 的狀態只能依下表前進。每一次轉換都是條件式更新（`UPD
 - **取消執行中的 Run**：api 只記錄取消要求（條件式更新 `runs.cancel_requested_at`）並透過 Redis 通知 worker，回 202；由 worker 中止對 Ollama 的請求、保存已產生的部分回覆，再轉為 `cancelled`。worker 在 token 之間檢查通知，heartbeat 時也會讀取 `cancel_requested_at`，因此通知遺失時最多晚 10 秒。worker 已失聯時由失聯回收處理：有取消要求的 Run 標為 `cancelled`，而不是 `failed`。
 - **assistant 訊息**：Run 第一次轉為 `running` 時建立（`streaming`），P5 的接續工作沿用同一則；進入 `awaiting_approval` 時先保存已產生的內容；轉為終止狀態時，在同一個交易把它設為 `complete` / `error` / `cancelled`。由 worker 自己結束的 Run（含取消）會保存已產生的部分回覆；由 beat 回收的 Run 無法保存，內容為空。
 - **終止事件**：每個 Run 的事件流以一個終止事件結束，由完成狀態轉換的一方發布：`run_done`（附最終狀態 `done` 或 `cancelled`）或 `error`（`failed`）。api 送出終止事件後關閉 SSE，前端忽略終止事件之後的事件。
-- **`queued` 狀態與 `queued` 事件不同**：狀態 `queued` 表示工作還在 Celery 佇列中、沒有 worker 取得；事件 `queued` 表示 worker 已取得工作、正在推論閘門前排隊，此時狀態已是 `running`，由 worker 更新 heartbeat。
-- **`runs` worker 的並行數要大於推論閘門的上限**（初值：並行 4、閘門 1）：讓 Run 在閘門前排隊，而不是在 Celery 佇列中排隊。這樣長時間的 Run 不會讓其他 Run 停在 `queued` 而被失聯回收誤判；Run 主要在等待 Ollama 回應，並行數高不會增加 GPU 負擔。
+- **`queued` 狀態與 `queued` 事件不同**：狀態 `queued` 表示工作還在 Celery 佇列中、沒有 worker 取得；事件 `queued` 表示 worker 已取得工作、正在排隊等待推論名額，此時狀態已是 `running`，由 worker 更新 heartbeat。
+- **`runs` worker 的並行數要大於推論名額**（初值：並行 4、名額 1）：讓 Run 排隊等待名額，而不是在 Celery 佇列中排隊。這樣長時間的 Run 不會讓其他 Run 停在 `queued` 而被失聯回收誤判；Run 主要在等待 Ollama 回應，並行數高不會增加 GPU 負擔。
 
 **模型管理**（ADR 0004）
 
@@ -329,9 +329,11 @@ Run 的狀態只能依下表前進。每一次轉換都是條件式更新（`UPD
 - **移除**：刪除模型檔。Embedding 模型、預設 Chat 模型、進行中的 Run 正在使用的模型不可移除；要移除預設 Chat 模型，需先把預設改成另一個模型。對話原本選用的模型被移除後，改用預設 Chat 模型。
 - **預設 Chat 模型可以更換**：使用者依自己的需求，把任何一個已啟用、已安裝的 Chat 模型設為預設，存於 `system_meta` 的 `default_chat_model`，從下一個新對話開始生效；既有的對話維持各自選用的模型。
 - **每個 Chat 模型的設定**：是否顯示在 `ModelPicker`、能力標記、`num_ctx`。能力標記的初值取自 Ollama，使用者可以修改。這些設定存於 `model_settings`，設定檔只提供初值（預設 Chat 模型、Embedding 模型、預設的 `num_ctx`）。
+- **`num_ctx` 的可選範圍**：從固定選項中選擇（8192、16384、32768），不能自由輸入。超過模型支援長度（取自 Ollama）的選項不提供；預設值超過時，初值改用可選的最大值。大於 16384 的選項標示「記憶體未實測」，因為 P0 只測到 16384。
+- **`num_ctx` 的生效時機**：修改後從下一個 Run 開始生效。api 建立 Run 時把當時的值記錄在 `runs.num_ctx`，整個 Run（包含等待核准後的接續工作）都使用這個值。Ollama 在 `num_ctx` 改變時通常會重新載入模型，因此修改後的第一次回覆會比較慢。
 - **新下載的模型標示為「未實測」**：Ollama 回報的能力不代表工具判斷可靠。設為預設 Chat 模型之前，建議先跑 `api/tests/tool_eval/`；新對話的預設 Permission Ceiling（L1）是依實測過的模型決定的。
 - **Embedding 模型不在這裡切換**：它全系統唯一，更換需要重算所有向量，是另一個獨立的操作。STT 模型不由 Ollama 管理，也不在這裡。
-- **模型管理不是推論**，不經過推論閘門。清單、下載與移除由 api 透過 `services/ollama_client.py` 直接呼叫 Ollama；下載進度以 SSE 回傳，連線中斷時下載隨之取消，重新下載會從已完成的部分接續。
+- **模型管理不是推論**，不需要推論名額。清單、下載與移除由 api 透過 `services/ollama_client.py` 直接呼叫 Ollama；下載進度以 SSE 回傳，連線中斷時下載隨之取消，重新下載會從已完成的部分接續。
 - **切換 Chat 模型時先卸載前一個**：兩個 Chat 模型的記憶體最高值都約 16GB，不能同時留在記憶體。做法與是否需要設定 `OLLAMA_MAX_LOADED_MODELS` 待實測。
 
 **本階段用到的資料表**：`conversations`、`messages`、`runs`、`steps`（每個 Run 一個 `model_call` Step）、`system_meta`、`model_settings`。
@@ -400,11 +402,11 @@ sequenceDiagram
 - **先填入、不直接送出**：辨識結果填入輸入框讓使用者確認。中英夾雜的技術名詞容易辨識錯，直接送出會讓 LLM 根據錯字回答。
 - **不採用瀏覽器 Web Speech API**：Chrome 的實作會把音訊送到 Google 伺服器，違反地端原則。
 - 容器內以 `STT_BASE_URL=http://host.docker.internal:<port>` 連到本機 whisper-server；`services/stt_client.py` 是唯一呼叫它的地方。
-- **不經過推論閘門**：辨識由 api 直接呼叫，會與進行中的推論共用 GPU。P0 實測中，與生成、向量化同時進行時，8 段錄音由 5.1 秒增加為 6.9 秒，可以接受。
+- **不佔用推論名額**：辨識由 api 直接呼叫，會與進行中的推論共用 GPU。P0 實測中，與生成、向量化同時進行時，8 段錄音由 5.1 秒增加為 6.9 秒，可以接受。
 
 **本階段加入的機制**
 
-- **推論閘門優先序**：對話 Run > 附件處理。附件處理不與其他背景工作共用佇列，因為文件解析完成前使用者無法送出訊息。（P3、P4 會再加入其他層級，完整排序見 6.7。）
+- **推論名額的優先序**：對話 Run > 附件處理。附件處理不與其他背景工作共用佇列，因為文件解析完成前使用者無法送出訊息。（P3、P4 會再加入其他層級，完整排序見 6.7。）
 - **上傳檔預覽安全**：`GET /api/uploads/{id}` 套用第 6.4 節的預覽安全規則。
 
 **驗收**：貼圖提問可得到合理回答；上傳 PDF / Word / Excel 可針對內容提問；錄音可轉成正確的繁體文字。
@@ -455,7 +457,7 @@ Run 流程在第 2 步前加入「（開啟自動檢索時）檢索知識庫」�
 
 **評測集**：在 `api/tests/rag_eval/` 維護「問題 → 應命中的筆記段落」，以 recall@5 量測。P0 已建立 81 題（由筆記標題寫成，涵蓋 19 篇筆記中的 18 篇；前 36 題筆記作者已看過）。本階段以正式的切塊與檢索管線量出基準值，之後每次調整切塊或檢索參數都重跑並與基準值比較。
 
-**本階段加入的機制**：推論閘門加入最低優先序的「知識庫 ingest」。
+**本階段加入的機制**：推論名額加入最低優先序的「知識庫 ingest」。
 
 **驗收**：評測集建立完成並量出 recall@5 基準值；針對筆記提問，回答附正確來源。
 
@@ -509,7 +511,7 @@ Run 流程的第 3 步變為：附上權限上限以內的工具定義後呼叫�
 
 **本階段加入的機制**
 
-- **推論閘門改以單次模型呼叫為單位**：每次模型呼叫各自取得與釋放閘門，工具執行期間不佔用。優先序依 Step 區分：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest。第一次模型呼叫優先，是因為使用者正在等第一個字；後續的模型呼叫屬於較長的多步驟工作，可以讓附件處理先行。
+- **推論名額改以單次模型呼叫為單位**：每次模型呼叫各自取得與釋放名額，工具執行期間不佔用。優先序依 Step 區分：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest。第一次模型呼叫優先，是因為使用者正在等第一個字；後續的模型呼叫屬於較長的多步驟工作，可以讓附件處理先行。
 - **既有對話的遷移**：為 P1–P3 建立的每個對話各補建一個 Workspace、填入預設的 Permission Ceiling，之後 `conversations.workspace_id` 與 `permission_ceiling` 改為必填。
 
 **驗收**：新對話不需任何設定，即可完成「整理某主題筆記成摘要」（模型自行呼叫工具）；單純的提問仍以一個 Step 直接回答；對話設定中可看到 Workspace 的資料夾路徑。
@@ -520,7 +522,7 @@ Run 流程的第 3 步變為：附上權限上限以內的工具定義後呼叫�
 
 - 核准的單位是單一工具呼叫，是否需要核准由工具本身的等級決定。
 - **拒絕**不會終止 Run，而是把「被拒絕＋可選的理由」當作觀察結果回饋給模型，讓它換個做法。同一個 Run 連續被拒 N 次（初值 3）即終止。
-- **等待核准**：Run 進入 `awaiting_approval` 狀態，結束目前的 Celery 工作（不佔用 worker，也不佔用推論閘門）。核准或拒絕後重新排入一個接續工作，從 `steps` 重建上下文繼續執行。因此 Step 的 input / output 必須完整寫入 DB。等待核准沒有逾時，由使用者自行取消；`awaiting_approval` 的 Run 不在失聯回收範圍內。
+- **等待核准**：Run 進入 `awaiting_approval` 狀態，結束目前的 Celery 工作（不佔用 worker，也不佔用推論名額）。核准或拒絕後重新排入一個接續工作，從 `steps` 重建上下文繼續執行。因此 Step 的 input / output 必須完整寫入 DB。等待核准沒有逾時，由使用者自行取消；`awaiting_approval` 的 Run 不在失聯回收範圍內。
 - 接續工作排入時同樣把 `heartbeat_at` 設為現在。
 - **不重複執行**：核准、拒絕與執行工具都以條件式更新推進 Step 狀態（例如 `UPDATE steps SET status = 'running' WHERE id = ? AND status = 'approved'`），只有更新成功的一方能繼續。重複送出的核准、或重複排入的接續工作，都不會讓同一個工具呼叫執行兩次。
 
@@ -563,7 +565,7 @@ flowchart LR
 
     subgraph docker["Docker"]
         api["FastAPI api"]
-        redis[("Redis<br/>(佇列 / 事件 Streams / 推論閘門)")]
+        redis[("Redis<br/>(佇列 / 事件 Streams / 推論名額)")]
         workers["Celery workers<br/>(runs / attachments / ingest)"]
         beat["Celery beat<br/>(失聯回收 / 定期清理)"]
         pg[("PostgreSQL + pgvector")]
@@ -629,7 +631,7 @@ api/app/
   services/
     ollama_client.py    # 唯一與 Ollama 溝通的地方
     stt_client.py       # 唯一與 whisper-server 溝通的地方（含 ffmpeg 轉檔、OpenCC）
-    inference_gate.py   # Redis 推論閘門（跨行程、具優先序）
+    inference_slots.py  # Redis 推論名額（跨行程、具優先序）
     run/(executor, prompt_builder, events)   # Run 執行、prompt 組裝、事件發布
     parsers/            # parse(file) -> Markdown，依 MIME 分派
     rag/(ingest, chunker, retriever)
@@ -650,8 +652,8 @@ api/app/
 | GET | /api/runs/{id} | Run 狀態與 Steps | P1 |
 | GET | /api/runs/{id}/events | SSE Run 事件（支援 `Last-Event-ID`） | P1 |
 | POST | /api/runs/{id}/cancel | 取消 Run；執行中的 Run 回 202，由 worker 完成取消；已結束的 Run 回 409 | P1 |
-| GET | /api/models | 已安裝的模型清單：大小、能力（`tools` / `vision`）、是否啟用、是否為預設、是否已實測 | P1 |
-| PATCH | /api/models/{name} | （名稱可能含有 `/` 與 `:`，路由需能接受）修改模型設定：是否啟用、能力標記、`num_ctx`、設為預設 Chat 模型 | P1 |
+| GET | /api/models | 已安裝的模型清單：大小、能力（`tools` / `vision`）、是否啟用、是否為預設、是否已實測、`num_ctx` 與可選的值 | P1 |
+| PATCH | /api/models/{name} | （名稱可能含有 `/` 與 `:`，路由需能接受）修改模型設定：是否啟用、能力標記、`num_ctx`（不在可選的值之內時回 422）、設為預設 Chat 模型 | P1 |
 | POST | /api/models/pull | 下載模型，以 SSE 回傳進度 | P1 |
 | DELETE | /api/models/{name} | 移除模型；Embedding 模型、預設 Chat 模型或使用中的模型回 409 | P1 |
 | POST | /api/uploads | 上傳圖片 / 文件，必須指定 `conversation_id`（文件於背景解析） | P2 |
@@ -692,7 +694,7 @@ api/app/
 |---|---|---|
 | conversations | id (uuid), title, model, system_prompt, workspace_id (FK；P4 起必填，第一則訊息後鎖定), permission_ceiling (L0 / L1 / L2；P4 起必填), auto_retrieval (bool, 預設 true), created_at, updated_at | P1 |
 | messages | id, conversation_id (FK), role, content, status (streaming / complete / error / cancelled), superseded_at (nullable), model, meta (jsonb：citations、tokens/s、耗時), created_at | P1 |
-| runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, status (queued / running / awaiting_approval / done / failed / cancelled), error, heartbeat_at (nullable), cancel_requested_at (nullable), created_at, finished_at | P1 |
+| runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, num_ctx, status (queued / running / awaiting_approval / done / failed / cancelled), error, heartbeat_at (nullable), cancel_requested_at (nullable), created_at, finished_at | P1 |
 | steps | id, run_id (FK), step_no, type (model_call / tool_call), tool_name, tool_level, input (jsonb), output (jsonb), status (pending_approval / approved / rejected / running / ok / failed), rejection_reason, duration_ms, created_at | P1 |
 | model_settings | name (PK，Ollama 的模型名稱), enabled (bool：是否顯示在 `ModelPicker`), tools (bool), vision (bool), num_ctx, verified (bool：是否通過工具判斷實測), created_at | P1 |
 | system_meta | key, value（例如 `embedding_model`、`embedding_dim`、`default_chat_model`；P4 起加入 `default_workspace_id`、`default_permission_ceiling`） | P1 |
@@ -745,7 +747,7 @@ api/app/
 
 | 階段 | 元件 |
 |---|---|
-| P1 | `ConversationList`、`MessageList`、`MessageItem`（Markdown 渲染）、`Composer`（多行輸入、送出 / 停止）、`ModelPicker`（只列出已啟用的 Chat 模型，標示 `tools` / `vision` 能力；訊息含圖片時只能選具備 `vision` 的模型）、`ModelManager`（`/settings` 的模型管理） |
+| P1 | `ConversationList`、`MessageList`、`MessageItem`（Markdown 渲染）、`Composer`（多行輸入、送出 / 停止）、`ModelPicker`（只列出已啟用的 Chat 模型，標示 `tools` / `vision` 能力；訊息含圖片時只能選具備 `vision` 的模型）、`ModelManager`（`/settings` 的模型管理）、`PageToc`（`/settings` 與 `/chat` 共用的頁內目錄；對話的部分排在 P1 後段） |
 | P2 | `Composer` 加入圖片 / 文件預覽、拖曳 / 貼上、錄音；`VoiceRecorder`（錄音、計時、上限自動停止） |
 | P3 | `CitationChip` |
 | P4 | `ConversationSettings`（Workspace 名稱與資料夾路徑、第一則訊息前可改綁、Permission Ceiling、自動檢索開關）、`RunTimeline`（嵌在 `MessageItem` 內）、`FileTree` |
@@ -753,8 +755,31 @@ api/app/
 
 **狀態（Pinia）**：`conversationStore`、`runStore`（訂閱中的 Run、事件、EventSource 連線）、`settingsStore`（P1）；`kbStore`（P3）；`workspaceStore`（P4）。
 
+**視窗寬度（RWD）**
+
+平台在電腦上使用，版面以桌面視窗為準，包括把視窗縮成半個螢幕、和編輯器並排的情況。手機不特別設計，也不列入驗收。
+
+| 視窗寬度 | 目標 | 版面 |
+|---|---|---|
+| 1181px 以上 | 完整支援 | 側邊欄、內容、對話設定面板並排；`/settings` 的目錄固定在左側 |
+| 1024–1180px | 完整支援 | 對話設定面板改為覆蓋在右側；`/settings` 的目錄改為右側的短線；表格縮小留白 |
+| 861–1023px | 不破版 | 左右兩欄的頁面（`/workspaces`）改為一欄 |
+| 860px 以下 | 盡量可用 | 側邊欄收進選單按鈕；不顯示頁內目錄 |
+
+- 「完整支援」指所有內容與按鈕不需要橫向捲動就能看到和操作；「不破版」指頁面本身不出現橫向捲動、按鈕不被切掉，過寬的表格可以在自己的區塊內橫向捲動。
+- P1 起每個頁面完成時，以 1280、1024、861px 三種寬度檢查。
+
 **UX 要點**
 
+- `/settings` 有頁內目錄（`PageToc`），項目由各區塊的標題產生，標示目前捲動到的區塊，點選後捲動到該區塊。顯示方式依視窗寬度而定：
+  - 1181px 以上：固定在內容左側，直接顯示各區塊的名稱，捲動時留在原位。
+  - 861–1180px：改為右側的短線，滑鼠滑過或以鍵盤聚焦時展開名稱；不需要捲動時不顯示。
+  - 860px 以下：不顯示。
+- `/chat` 使用同一個 `PageToc`，讓使用者在長對話中找回先前的提問；一律是右側的短線，滑過時展開，860px 以下不顯示：
+  - 項目是每則 user 訊息，過長時截斷成一行；被取代的訊息不列入。有 4 則以上的 user 訊息、而且需要捲動時才顯示。
+  - 位置是距離訊息區右緣約 50px；對話設定面板展開時，跟著訊息區往左移。
+  - 短線最多 20 條，超過時一條代表多則訊息；展開的選單仍列出全部，可以捲動。
+  - 點選目錄視為打斷自動捲動：回覆仍在產生時也停在該則訊息，直到使用者自己捲回底部或送出新訊息。
 - 串流中逐 token 渲染但避免整段重繪；自動捲動可被使用者打斷。
 - 顯示模型載入中、排隊中、出錯的狀態。
 - Run 進行中（包括等待核准），輸入框只保留「停止」。
@@ -767,7 +792,7 @@ api/app/
 
 ### 6.7 併發與設定
 
-- **推論閘門**：單機 GPU 只適合低併發。以 Redis 實作跨行程的推論閘門（同時推論數初值 1；P0 實測中兩個工作同時推論時，各自慢約一半），以單次模型呼叫為單位取得與釋放。完整優先序為：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest（embedding）。附件處理排在後續的模型呼叫之前，因為文件解析完成前使用者無法送出訊息。排隊中的 Run 發出 `queued` 事件回報排隊狀態。
+- **推論名額**：單機 GPU 只適合低併發。以 Redis 實作跨行程共用的推論名額（初值 1；P0 實測中兩個工作同時推論時，各自慢約一半），以單次模型呼叫為單位取得與釋放。完整優先序為：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest（embedding）。附件處理排在後續的模型呼叫之前，因為文件解析完成前使用者無法送出訊息。排隊中的 Run 發出 `queued` 事件回報排隊狀態。
 - **設定集中管理**：預設 Chat 模型與 Embedding 模型的名稱、預設的 `num_ctx`（各模型的設定可在 `/settings` 修改，存於 `model_settings`）、temperature、檢索參數（含關鍵字權重與停用詞）、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限、新對話的預設 Permission Ceiling、heartbeat 與失聯回收門檻、未送出附件的保留時間。
 
 ### 6.8 專案結構與部署
@@ -834,6 +859,13 @@ Compose 服務（最終狀態）：
 - 之後可再細化：API 請求 / 回應 schema、資料表 DDL、工具定義與 prompt。
 
 ## 9. 版本變更紀錄
+
+**v0.15**
+
+- 「推論閘門」改名為「推論名額」（Inference Slot），並加入術語表；機制不變。以下較早版本的紀錄保留舊名稱。
+- P1「模型管理」補上 `num_ctx` 的可選範圍與生效時機；`runs` 加入 `num_ctx`。
+- `/settings` 與 `/chat` 加入頁內目錄（`PageToc`）。
+- 第 6.6 節加入視窗寬度的支援目標（RWD）：1024px 以上完整支援、861–1023px 不破版，手機不特別設計。
 
 **v0.14**
 

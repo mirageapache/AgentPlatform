@@ -6,7 +6,7 @@
 <title>Agent 平台｜畫面 Demo</title>
 <!--
   畫面 Demo（靜態原型，資料皆為假資料）
-  - 對應 docs/spec.md v0.14 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
+  - 對應 docs/spec.md v0.15 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
   - 每個對話都綁定一個 Workspace，要不要使用工具由模型判斷；沒有「聊天 / agent」模式之分（ADR 0003）
   - 地端模型在 /settings 管理：下載、移除、能力標記與預設 Chat 模型（ADR 0004）
   - 元件使用 Anchor UI v1.1.0（vendor/anchor-ui.js 為打包後的單一檔案，vendor/anchor-ui.css 為 tokens + reset）
@@ -211,7 +211,43 @@
 
   /* ── 管理頁 ── */
   .page { flex: 1; overflow-y: auto; padding: 28px 28px 48px; }
-  .page-in { max-width: 1040px; margin: 0 auto; display: grid; gap: 24px; }
+  /* 欄寬用 minmax(0, 1fr)：避免被表格的最小寬度撐開，讓過寬的表格在 .tbl-wrap 內捲動 */
+  .page-in { max-width: 1040px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  /* 頁內目錄（自製：PageToc）：平常只顯示短線，滑過或以鍵盤聚焦時展開。設定頁在寬螢幕改為左側固定顯示，見 .page-toc */
+  .toc { position: sticky; top: 50%; z-index: 5; height: 0;
+    /* 短線（寬 16px）距離 --pane 右緣 50px；空間不足時改為緊貼內容右側，不壓到內容。--pad 是捲動區的左側留白，--half 是內容寬度的一半 */
+    --pane: calc(100vw - var(--side-w)); --pad: 28px; --half: 430px; --gap: 6px;
+    --toc-x: max(var(--pane) - var(--pad) - 16px - 50px, min(50% + var(--half), 100%) + var(--gap)); }
+  .thread .toc { --pad: 20px; --half: calc(var(--thread-w) / 2); --gap: 2px; } /* 對話：距離訊息區右緣 50px */
+  @media (min-width: 1181px) { .chat:has(> .panel) .toc { --pane: calc(100vw - var(--side-w) - var(--panel-w)); } }
+  .toc-rail, .toc-list { position: absolute; right: calc(100% - var(--toc-x) - 16px); top: 0; transform: translateY(-50%); }
+  .toc-rail { display: grid; justify-items: end; gap: 10px; padding: 12px 0; width: 16px; }
+  .toc-rail i { width: 10px; height: 2px; border-radius: 1px; background: var(--color-neutral-light); transition: width var(--transition-base), background var(--transition-base); }
+  .toc-rail i.on { width: 16px; background: var(--color-text-primary); }
+  .toc-list { list-style: none; margin: 0; padding: 8px; width: max-content; max-width: 300px; max-height: min(480px, 100dvh - 260px); overflow-y: auto; background: var(--color-base); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-popover); opacity: 0; pointer-events: none; transition: opacity var(--transition-base); }
+  .toc:is(:hover, :has(:focus-visible)) .toc-list { opacity: 1; pointer-events: auto; }
+  .toc-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px 6px 8px; border: 0; border-radius: var(--radius-md); background: none; font-size: var(--text-sm); text-align: left; color: var(--color-text-secondary); cursor: pointer; }
+  .toc-list button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toc-list button::before { content: ''; width: 5px; height: 5px; border-radius: 50%; flex: none; }
+  .toc-list button:hover { background: var(--color-brand-dim); color: var(--color-text-primary); }
+  .toc-list button[aria-current] { color: var(--color-brand-text); font-weight: var(--weight-semibold); }
+  .toc-list button[aria-current]::before { background: currentColor; }
+  .toc.no-scroll { display: none; }
+  /* 設定頁：1181px 以上目錄固定在內容左側，直接顯示名稱；861–1180px 沿用右側短線 */
+  .page-toc > .page-head, .page-toc > .page-in { max-width: 860px; }
+  .page-toc > .page-head { margin: 0 auto 24px; }
+  @media (min-width: 1181px) {
+    .page-toc { display: grid; grid-template-columns: 132px minmax(0, 860px); grid-template-rows: auto 1fr; justify-content: center; column-gap: 28px; }
+    .page-toc > .page-head { grid-column: 1 / -1; max-width: none; margin: 0 0 24px; }
+    .page-toc > .page-in { width: 100%; align-self: start; }
+    .page-toc > .toc { display: block; top: 20px; height: auto; align-self: start; }
+    .page-toc .toc-rail { display: none; }
+    .page-toc .toc-list { position: static; transform: none; width: auto; max-width: none; max-height: calc(100dvh - 96px); padding: 0; background: none; border: 0; border-left: 1px solid var(--color-border); border-radius: 0; box-shadow: none; opacity: 1; pointer-events: auto; }
+    .page-toc .toc-list button { padding: 7px 8px 7px 14px; border-left: 2px solid transparent; border-radius: 0; }
+    .page-toc .toc-list button::before { display: none; }
+    .page-toc .toc-list button:hover { background: none; }
+    .page-toc .toc-list button[aria-current] { border-left-color: currentColor; }
+  }
   .page-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
   .page-head h1 { font-size: var(--text-2xl); font-weight: var(--weight-semibold); letter-spacing: -0.01em; margin: 0; }
   .page-head p { margin: 4px 0 0; color: var(--color-text-secondary); }
@@ -220,7 +256,8 @@
   .card-head h2 { margin: 0; font-size: var(--text-base); font-weight: var(--weight-semibold); }
   .card-head p { margin: 2px 0 0; font-size: var(--text-xs); color: var(--color-text-muted); }
   .card-body { padding: 18px; }
-  .tbl-wrap { overflow-x: auto; }
+  .tbl-wrap { position: relative; overflow-x: auto; } /* relative：把表頭的 .sr 留在捲動區內，不撐寬整個文件 */
+  .uri { display: inline-block; min-width: 150px; overflow-wrap: anywhere; }
   .tbl { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
   .tbl th { text-align: left; font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-text-muted); padding: 10px 18px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
   .tbl td { padding: 12px 18px; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
@@ -235,7 +272,8 @@
   .stat dt { font-size: var(--text-xs); color: var(--color-text-muted); }
   .stat dd { margin: 4px 0 0; font-size: var(--text-xl); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
   .stat dd small { font-size: var(--text-xs); font-weight: 400; color: var(--color-text-muted); margin-left: 4px; }
-  .split { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .split { display: grid; grid-template-columns: clamp(220px, 24vw, 300px) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .split-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .ws-list { display: grid; gap: 8px; }
   .ws-item { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-base); }
   .ws-item:hover { border-color: var(--color-ghost-border); }
@@ -263,15 +301,19 @@
   @media (max-width: 1180px) { /* 空間不足時，對話設定面板改為覆蓋在右側 */
     .panel { position: fixed; inset: 0 0 0 auto; z-index: 15; width: min(var(--panel-w), 92vw); box-shadow: var(--shadow-drawer); }
     .scrim { display: block; position: fixed; inset: 0; z-index: 14; background: var(--color-backdrop); }
+    .tbl:not(.models) :is(th, td) { padding-left: 10px; padding-right: 10px; }
+    .tbl:not(.models) :is(th, td):first-child { padding-left: 18px; }
+    .tbl:not(.models) :is(th, td):last-child { padding-right: 18px; }
   }
+  @media (max-width: 1023px) { .split { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 860px) {
     .app { grid-template-columns: minmax(0, 1fr); }
     .side { position: fixed; inset: 0 auto 0 0; width: min(var(--side-w), 86vw); z-index: 20; transform: translateX(-100%); transition: transform var(--transition-theme); box-shadow: var(--shadow-drawer); }
     .app.nav-open .side { transform: none; }
     .menu-btn { display: inline-flex; }
-    .split { grid-template-columns: minmax(0, 1fr); }
     .suggest { grid-template-columns: minmax(0, 1fr); }
     .page { padding: 20px 16px 40px; }
+    .toc { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -361,7 +403,8 @@ const MODELS = [
   { id: 'gemma3:4b', size: 3.4, tools: false, vision: true, ctx: 16384, enabled: true, verified: false, note: '' },
 ];
 const EMBEDDING = { id: 'embeddinggemma', dim: 768, size: 0.62, ctx: 2048 };
-const CTX_OPTIONS = [8192, 16384, 32768];
+const CTX_OPTIONS = [8192, 16384, 32768]; // 實際上不提供超過模型支援長度的選項；demo 的模型都支援到 32768 以上
+const CTX_TESTED = 16384; // P0 實測過記憶體的最大值
 /* auto：建立對話時自動建立；created：資料夾是否已由 worker 建立；list：資料夾內的檔案 */
 const WORKSPACES = [
   { id: 'w1', name: 'devnote-report', auto: false, created: true, list: ['output/db-comparison.md', 'output/2026-11-summary.md', 'uploads/queries.csv', 'drafts/outline.md'], rules: [{ tool: 'write_file', glob: 'output/**' }, { tool: 'edit_file', glob: 'output/**/*.md' }] },
@@ -369,6 +412,7 @@ const WORKSPACES = [
   { id: 'w3', name: 'scratch', auto: false, created: true, list: ['notes.txt', 'tmp/test.py'], rules: [] },
   { id: 'w4', name: '20261225-a1b2', auto: true, created: true, list: [], rules: [] },
   { id: 'w5', name: '20261223-7c4e', auto: true, created: true, list: [], rules: [] },
+  { id: 'w6', name: '20261222-3f9d', auto: true, created: true, list: [], rules: [] },
 ];
 const SOURCES = [
   { id: 's1', name: 'DevNote', type: 'git', uri: 'github.com/mirageapache/DevNote', commit: 'a41c9e2', synced: '今天 09:12', docs: 19, chunks: 467, status: 'synced' },
@@ -459,6 +503,20 @@ SET hnsw.ef_search = 100;  -- 召回不足時再提高</code></pre>
         { no: 2, type: 'tool_call', name: 'edit_file', level: 'L1', sum: 'docs/README.md（3 處取代）', dur: '15 ms', status: 'ok', allow: 'edit_file · docs/**', input: '{ "path": "docs/README.md", "old": "npm install", "new": "pnpm install", "replace_all": true }', output: '已取代 3 處' },
       ], artifacts: [{ path: 'docs/README.md', change: 'modified', size: '4.8 KB' }] } },
   ] },
+  { id: 'c5', title: 'Redis Streams 與 Pub/Sub 的取捨', group: '本週', ws: 'w6', ceiling: 'L1', auto: true, model: 'gemma4:e4b', messages: [
+    { role: 'user', text: 'Redis 的 Pub/Sub 和 Streams 差在哪裡？我想把 worker 產生的事件傳給前端。' },
+    { role: 'assistant', id: 'a-c5-1', model: 'gemma4:e4b', cites: [], meta: '64.9 tokens/s · 3.1 s', html: '<p>最大的差別是<strong>訊息會不會保留</strong>。</p><ul><li><strong>Pub/Sub</strong>：發布當下有訂閱的人才收得到，之後才連上的人會錯過。</li><li><strong>Streams</strong>：每筆訊息都有 ID 並保留在 stream 裡，晚到的人可以從頭讀。</li></ul><p>前端可能會重新整理或斷線，所以這個情境適合用 Streams。</p>' },
+    { role: 'user', text: '斷線重連時，要怎麼從上次的位置接續？' },
+    { role: 'assistant', id: 'a-c5-2', model: 'gemma4:e4b', cites: [], meta: '65.3 tokens/s · 2.7 s', html: '<p>記住最後收到的 ID，重連時從那個 ID 之後開始讀：</p><pre><code>XREAD BLOCK 5000 STREAMS run:123:events 1700000000050-0</code></pre><p>如果用 SSE 傳給瀏覽器，把這個 ID 當成 SSE 事件的 <code>id</code>，<code>EventSource</code> 重連時會自動以 <code>Last-Event-ID</code> 標頭帶回來，前端不需要自己記錄。</p>' },
+    { role: 'user', text: 'stream 會一直變大嗎？舊資料要怎麼清掉？' },
+    { role: 'assistant', id: 'a-c5-3', model: 'gemma4:e4b', cites: [], meta: '64.6 tokens/s · 2.9 s', html: '<p>會，Redis 不會自動刪除 stream 裡的資料。常見的做法有兩種：</p><ul><li><strong>限制長度</strong>：<code>XADD ... MAXLEN ~ 1000</code>，只保留最近約 1,000 筆。</li><li><strong>設定到期時間</strong>：工作結束後對整個 key 執行 <code>EXPIRE</code>，時間到就整個刪除。</li></ul><p>每個工作各有一個 stream 時，第二種比較簡單，也不會截掉還沒讀到的事件。</p>' },
+    { role: 'user', text: '讀取時該用 XREAD，還是 consumer group？' },
+    { role: 'assistant', id: 'a-c5-4', model: 'gemma4:e4b', cites: [], meta: '65.0 tokens/s · 2.6 s', html: '<p>看你要的是「每個人都收到全部」還是「大家分工處理」。</p><ul><li><code>XREAD</code>：每個讀取者都會讀到所有訊息。</li><li><code>XREADGROUP</code>：同一個 group 內，每筆訊息只交給其中一個 consumer。</li></ul><p>同一個對話可能同時開在兩個分頁，兩邊都要看到完整的內容，所以用 <code>XREAD</code>。</p>' },
+    { role: 'user', text: '每個工作各用一個 stream，key 會不會太多？' },
+    { role: 'assistant', id: 'a-c5-5', model: 'gemma4:e4b', cites: [], meta: '64.7 tokens/s · 2.2 s', html: '<p>單人使用的規模不需要擔心，Redis 可以輕鬆容納大量的 key。真正要注意的是記憶體，也就是所有 stream 的內容加起來有多大。</p><p>只要工作結束後有設定到期時間，同時存在的 stream 就只有最近執行過的那些。</p>' },
+    { role: 'user', text: '最後一個問題：把事件推給瀏覽器，SSE 和 WebSocket 要選哪一個？' },
+    { role: 'assistant', id: 'a-c5-6', model: 'gemma4:e4b', cites: [], meta: '65.2 tokens/s · 3.0 s', html: '<p>只需要伺服器單向推送的話，選 <strong>SSE</strong>：</p><ul><li>它就是一般的 HTTP 回應，不需要另外處理協定升級。</li><li>瀏覽器內建自動重連，並支援 <code>Last-Event-ID</code>。</li></ul><p>需要雙向、頻繁地互傳訊息時，例如多人即時編輯，才需要 WebSocket。使用者送出訊息的部分，用一般的 <code>POST</code> 就可以。</p>' },
+  ] },
   { id: 'c3', title: 'Docker 多階段建置的差異', group: '本週', ws: 'w5', ceiling: 'L1', auto: true, model: 'gemma4:e4b', messages: [
     { role: 'user', text: '多階段建置和單階段比，映像檔大小差多少？' },
     { role: 'assistant', id: 'a-c3', model: 'gemma4:e4b', cites: [], meta: '64.8 tokens/s · 1.4 s', html: '<p>差距主要來自「建置工具有沒有被帶進最終映像」。以 Node 專案為例，單階段通常在 1 GB 上下，多階段只複製建置產物到精簡的基底映像後，常見是 150–250 MB。</p>' },
@@ -503,7 +561,7 @@ function renderSide() {
     }).join('')}`).join('')}</div>
     <div class="side-foot">
       <div class="line"><span class="dot ok"></span>Ollama 已連線<span class="muted" style="margin-left:auto">${esc(S.loaded)} 已載入</span></div>
-      <div class="line"><span class="dot ${S.running ? 'run' : ''}"></span>推論閘門 ${S.running ? '1' : '0'} / 1<span style="margin-left:auto"><aui-icon-button size="sm" label="切換深淺色" data-act="theme">${ico(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</aui-icon-button></span></div>
+      <div class="line"><span class="dot ${S.running ? 'run' : ''}"></span>推論名額 ${S.running ? '1' : '0'} / 1<span style="margin-left:auto"><aui-icon-button size="sm" label="切換深淺色" data-act="theme">${ico(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</aui-icon-button></span></div>
     </div>`;
 }
 
@@ -653,7 +711,7 @@ function renderChat() {
     </div>`;
   /* 新對話不詢問模式或 Workspace：只有輸入框。要不要使用工具由模型判斷 */
   const body = c.messages.length
-    ? `<div class="thread" id="thread"><div class="thread-in">${c.messages.map(renderMsg).join('')}</div></div>
+    ? `<div class="thread" id="thread" data-conv="${c.id}"><nav class="toc" id="toc" aria-label="對話目錄" hidden></nav><div class="thread-in">${c.messages.map(renderMsg).join('')}</div></div>
       <div class="composer-wrap">${composer(isBusy(c), PLACEHOLDER)}${hintRow(c)}</div>`
     : `<div class="empty"><div class="empty-in">
         <h2>今天要做什麼？</h2>
@@ -677,7 +735,7 @@ function renderWorkspaces() {
   return `${head}
     <div class="split">
       <div class="ws-list">${list.map((x) => `<a class="ws-item" href="#/workspaces/${x.id}" aria-current="${x.id === w.id}"><span class="row"><strong class="grow">${esc(x.name)}</strong>${x.auto ? AUTO_TAG : ''}</span><span class="mono muted">${esc(wsPath(x))}</span><span class="sec" style="font-size:var(--text-xs)">${x.list.length} 個檔案 · ${CONVS.filter((c) => c.ws === x.id).length} 個對話 · ${x.rules.length} 條規則</span></a>`).join('')}</div>
-      <div style="display:grid;gap:20px">
+      <div class="split-main">
         <section class="card"><div class="card-head"><div class="grow"><h2>${esc(w.name)}</h2><p class="mono">${esc(wsPath(w))}</p></div><aui-button variant="danger" size="sm" data-act="del-ws">刪除</aui-button></div>
           <div class="card-body"><dl class="kv">
             <dt>綁定的對話</dt><dd>${bound.map((c) => `<a href="#/chat/${c.id}" style="color:var(--color-link)">${esc(c.title)}</a>`).join('、') || '<span class="muted">無</span>'}</dd>
@@ -719,7 +777,7 @@ function renderKnowledge() {
     </dl>
     <section class="card"><div class="card-head"><h2 class="grow">Knowledge Source</h2></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>名稱</th><th>類型</th><th>來源</th><th class="num">筆記</th><th class="num">片段</th><th>上次同步</th><th>狀態</th><th><span class="sr">操作</span></th></tr></thead><tbody>
-      ${SOURCES.map((s) => `<tr><td><strong style="font-weight:600">${esc(s.name)}</strong></td><td><aui-tag size="sm" preserve-case variant="neutral">${s.type}</aui-tag></td><td class="mono">${esc(s.uri)}${s.commit !== '—' ? ` <span class="muted">@${s.commit}</span>` : ''}</td><td class="num">${s.docs}</td><td class="num">${s.chunks}</td><td class="sec">${s.synced}</td><td><aui-tag size="sm" preserve-case variant="${s.status === 'synced' ? 'success' : 'info'}">${s.status === 'synced' ? '已同步' : '同步中'}</aui-tag></td><td class="num"><aui-icon-button size="sm" preset="refresh" label="同步 ${esc(s.name)}" data-act="sync" data-id="${s.id}" ${s.status === 'syncing' ? 'loading' : ''}></aui-icon-button></td></tr>`).join('')}
+      ${SOURCES.map((s) => `<tr><td><strong style="font-weight:600">${esc(s.name)}</strong></td><td><aui-tag size="sm" preserve-case variant="neutral">${s.type}</aui-tag></td><td class="mono"><span class="uri">${esc(s.uri)}${s.commit !== '—' ? ` <span class="muted">@${s.commit}</span>` : ''}</span></td><td class="num">${s.docs}</td><td class="num">${s.chunks}</td><td class="sec">${s.synced}</td><td><aui-tag size="sm" preserve-case variant="${s.status === 'synced' ? 'success' : 'info'}">${s.status === 'synced' ? '已同步' : '同步中'}</aui-tag></td><td class="num"><aui-icon-button size="sm" preset="refresh" label="同步 ${esc(s.name)}" data-act="sync" data-id="${s.id}" ${s.status === 'syncing' ? 'loading' : ''}></aui-icon-button></td></tr>`).join('')}
       </tbody></table></div></section>
     <section class="card"><div class="card-head"><div class="grow"><h2>檢索測試</h2><p>向量 top 20 與關鍵字 top 20，以 RRF 合併後取前幾名</p></div></div>
       <div class="card-body"><form class="row" data-form="kb"><aui-field label="查詢"><aui-input class="grow" id="kb-q" placeholder="輸入一個問題" value="${esc(S.kbQuery)}"></aui-input></aui-field><aui-button variant="primary" type="submit" style="align-self:flex-end">${ico('search')}<span style="margin-left:6px">檢索</span></aui-button></form></div>
@@ -747,12 +805,13 @@ function renderModels() {
       ${MODELS.map((m) => { const id = esc(m.id); const def = m.id === SETTINGS.model; return `<tr>
         <td><span class="row wrap"><span class="mono">${id}</span>${def ? '<aui-tag size="sm" preserve-case variant="brand">預設</aui-tag>' : ''}${m.verified ? '' : UNVERIFIED}</span><small class="muted">${gb(m.size)}${m.id === S.loaded ? ' · 已載入' : ''}${m.note ? ` · ${esc(m.note)}` : ''}</small></td>
         <td><span class="row">${['tools', 'vision'].map((k) => `<label class="cap"><input type="checkbox" name="${k}" data-mset="${k}" data-model="${id}" ${m[k] ? 'checked' : ''}>${k}</label>`).join('')}</span></td>
-        <td><select class="sel" name="num_ctx" data-mset="ctx" data-model="${id}" aria-label="${id} 的 num_ctx">${CTX_OPTIONS.map((n) => `<option value="${n}" ${n === m.ctx ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+        <td><select class="sel" style="width:108px" name="num_ctx" data-mset="ctx" data-model="${id}" aria-label="${id} 的 num_ctx">${CTX_OPTIONS.map((n) => `<option value="${n}" ${n === m.ctx ? 'selected' : ''}>${n}${n > CTX_TESTED && n !== m.ctx ? '（記憶體未實測）' : ''}</option>`).join('')}</select>${m.ctx > CTX_TESTED ? '<br><small class="muted">記憶體未實測</small>' : ''}</td>
         <td><label class="switch"><input type="checkbox" name="enabled" data-mset="enabled" data-model="${id}" aria-label="在模型選單顯示 ${id}" ${m.enabled ? 'checked' : ''} ${def ? 'disabled' : ''}></label></td>
         <td class="num"><aui-icon-button size="sm" color="danger" label="移除 ${id}" data-act="del-model" data-model="${id}">${ico('trash')}</aui-icon-button></td></tr>`; }).join('')}
       </tbody></table></div>
     <div class="card-body form" style="border-top:1px solid var(--color-border)">
       <p class="set-note">能力標記的初值由 Ollama 回報。「未實測」表示還沒跑過工具判斷實測，模型可能該用工具時沒有用，或用錯工具。不支援 tools 的模型仍可選用，該次 Run 不提供工具。</p>
+      <p class="set-note"><span class="mono">num_ctx</span> 是模型一次能讀入的長度。調大可以保留更多歷史，但等待第一個字的時間可能變長。修改後從下一個 Run 生效，第一次回覆會因為重新載入模型而較慢。</p>
       <dl class="kv"><dt>Embedding 模型</dt><dd><span class="mono">${EMBEDDING.id}</span> <span class="muted">${EMBEDDING.dim} 維 · ${gb(EMBEDDING.size)}。全系統唯一，更換需要重算所有向量，不在這裡切換或移除</span></dd>
         <dt>STT 模型</dt><dd><span class="mono">large-v3-turbo（q5）</span> <span class="muted">由 whisper-server 常駐載入，約佔 0.8 GB 記憶體，不由 Ollama 管理</span></dd></dl>
     </div>`;
@@ -787,8 +846,8 @@ const WS_MODE_NOTE = { auto: '每個新對話各有一個資料夾，名稱為�
 function renderSettings() {
   const fixed = SETTINGS.wsMode === 'fixed';
   return `<div class="topbar"><aui-icon-button class="menu-btn" label="開啟選單" data-act="nav">${ico('menu')}</aui-icon-button><h1 class="grow">設定</h1></div>
-  <div class="page"><div class="page-in" style="max-width:860px">
-    <div class="page-head"><div><h1>設定</h1><p>模型管理、新對話的預設值、推論參數與 Run 的限制</p></div></div>
+  <div class="page page-toc"><div class="page-head"><div><h1>設定</h1><p>模型管理、新對話的預設值、推論參數與 Run 的限制</p></div></div>
+  <nav class="toc" id="toc" aria-label="本頁目錄"></nav><div class="page-in">
     <section class="card" id="models">${renderModels()}</section>
     <section class="card"><div class="card-head"><div><h2>新對話</h2><p>建立對話時不會詢問，直接套用這裡的預設值；之後可以在對話設定中查看與調整</p></div></div><div class="card-body form">
       <aui-field label="新對話的 Workspace" description="${WS_MODE_NOTE[SETTINGS.wsMode]}"><div><aui-segmented data-seg="def-ws" value="${SETTINGS.wsMode}"></aui-segmented></div></aui-field>
@@ -798,7 +857,7 @@ function renderSettings() {
     <section class="card"><div class="card-head"><h2>推論</h2></div><div class="card-body form">
       <div class="form-grid">
         <label class="range">temperature <span class="muted" id="temp-v">0.7</span><input type="range" name="temperature" min="0" max="1.5" step="0.1" value="0.7" data-range="temp-v"></label>
-        <aui-field label="同時推論數（推論閘門）"><aui-segmented data-seg="gate" value="1"></aui-segmented></aui-field>
+        <aui-field label="同時推論數（推論名額）"><aui-segmented data-seg="slots" value="1"></aui-segmented></aui-field>
         <aui-field label="KEEP_ALIVE" description="閒置多久後卸載模型"><aui-input value="10m"></aui-input></aui-field>
       </div>
       <aui-field label="System prompt"><aui-input multiline rows="4" value="你是一個在使用者本機執行的助理。以繁體中文回答，技術名詞保留英文。能直接回答就不要呼叫工具。引用知識庫內容時標上來源編號。"></aui-input></aui-field>
@@ -818,23 +877,71 @@ function renderSettings() {
 const LEVELS = [['L0', 'L0 唯讀'], ['L1', 'L1 寫入'], ['L2', 'L2 執行']];
 const SEG = {
   ceiling: LEVELS, 'def-ceiling': LEVELS.slice(0, 2), 'def-ws': [['auto', '每個對話自動建立'], ['fixed', '指定既有的 Workspace']],
-  gate: [['1', '1'], ['2', '2']], theme: [['light', '淺色'], ['dark', '深色']],
+  slots: [['1', '1'], ['2', '2']], theme: [['light', '淺色'], ['dark', '深色']],
 };
 const opts = (a) => a.map(([value, label]) => ({ value, label }));
 const hydrateSeg = (root = document) => root.querySelectorAll('aui-segmented[data-seg]').forEach((el) => { el.options = opts(SEG[el.dataset.seg]); });
 const hydrateCode = () => document.querySelectorAll('aui-code-view[data-code]').forEach((el) => { el.code = CODE[el.dataset.code] ?? ''; });
-function hydrate() {
-  hydrateSeg(); hydrateCode();
-  const ta = $('#input'); if (ta) { ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }); }
-  const th = $('#thread'); if (th) th.scrollTop = th.scrollHeight;
+/* 頁內目錄：設定頁的項目取自各卡片的標題，對話的項目是每則 user 訊息；並標示目前捲動到的位置 */
+const RAIL_MAX = 20; // 短線的上限；選單仍列出全部項目
+let tocGo = () => {}; let tocSync = () => {};
+function initToc() {
+  const nav = $('#toc'); if (!nav || nav.dataset.ready) return; nav.dataset.ready = '1';
+  const page = nav.parentElement; const chat = page.id === 'thread'; const min = chat ? 4 : 1;
+  const targets = () => [...page.querySelectorAll(chat ? '.msg-user' : '.page-in > section')]; // 訊息區會重畫，每次重新取得
+  const label = (el) => (chat ? el.firstChild : $('h2', el)).textContent.trim();
+  let key; let active;
+  const build = (labels) => {
+    const k = labels.join('\n'); if (k === key) return; key = k; active = -1;
+    nav.innerHTML = `<div class="toc-rail" aria-hidden="true">${labels.slice(0, RAIL_MAX).map(() => '<i></i>').join('')}</div>
+    <ul class="toc-list">${labels.map((t, i) => `<li><button type="button" data-act="toc" data-i="${i}"><span>${esc(t)}</span></button></li>`).join('')}</ul>`;
+  };
+  const mark = (n) => {
+    if (n === active) return; active = n;
+    const btns = nav.querySelectorAll('button'); const lines = nav.querySelectorAll('i'); const on = Math.floor(n * lines.length / btns.length);
+    lines.forEach((l, i) => l.classList.toggle('on', i === on));
+    btns.forEach((b, i) => { i === n ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'); });
+    const list = $('.toc-list', nav); if (!nav.matches(':hover')) list.scrollTop = btns[n].offsetTop - list.clientHeight / 2;
+  };
+  const update = () => {
+    const els = targets(); const max = page.scrollHeight - page.clientHeight;
+    nav.hidden = els.length < min; if (nav.hidden) return;
+    nav.classList.toggle('no-scroll', max < 1); // 不需要捲動時隱藏短線；左側固定顯示的目錄仍保留，避免版面跳動
+    build(els.map(label));
+    if (page.tocPin != null) return mark(page.tocPin);
+    // 判斷線平常在頂端附近，捲到最後一個畫面時逐漸移到底端，讓頁尾較短的區塊也會被標示
+    const left = max - page.scrollTop; const f = max < 1 ? 0 : Math.max(0, 1 - left / Math.min(page.clientHeight, max));
+    const line = page.getBoundingClientRect().top + 80 + f * (page.clientHeight - 80);
+    mark(Math.max(0, els.findLastIndex((s) => s.getBoundingClientRect().top <= line)));
+  };
+  tocSync = update;
+  tocGo = (n) => {
+    // tocPin：點選後固定標示該項，並暫停自動捲到底，直到使用者自己捲動。靠近頁尾的項目捲不到頂端，只看位置會標錯
+    const el = targets()[n]; page.tocPin = n; mark(n); el.tabIndex = -1; el.focus({ preventScroll: true });
+    // 不用 scrollIntoView：它會連外層一起捲動，把頂端列捲出畫面
+    const top = page.scrollTop + el.getBoundingClientRect().top - page.getBoundingClientRect().top - 20;
+    page.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
+  ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach((t) => page.addEventListener(t, () => { page.tocPin = null; }, { passive: true }));
+  page.addEventListener('scroll', update, { passive: true });
+  const ro = new ResizeObserver(update); ro.observe(page); ro.observe($('.page-in, .thread-in', page)); update();
 }
-function render() {
+/* 自動捲到底：只在使用者停在底部附近、而且沒有用目錄跳到別處時 */
+const follows = (th, d) => th.tocPin == null && th.scrollHeight - th.scrollTop - th.clientHeight < d;
+function hydrate(keep) {
+  hydrateSeg(); hydrateCode(); initToc();
+  const ta = $('#input'); if (ta) { ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }); }
+  const th = $('#thread'); if (!th) return;
+  if (keep) { th.tocPin = keep.pin; th.scrollTo({ top: keep.top, behavior: 'instant' }); tocSync(); } else th.scrollTop = th.scrollHeight;
+}
+function render(stay) { // stay：重畫同一個對話時，使用者若不在底部，就停在原來的位置
+  const old = $('#thread'); const keep = stay && old && old.dataset.conv === S.convId && !follows(old, 120) ? { top: old.scrollTop, pin: old.tocPin } : null;
   renderSide();
   $('#main').innerHTML = { chat: renderChat, workspaces: renderWorkspaces, knowledge: renderKnowledge, settings: renderSettings }[S.route]();
-  hydrate();
+  hydrate(keep);
 }
 function renderKeep() { // 重畫但保留輸入框內容（調整對話設定時用）
-  const v = $('#input')?.value; render();
+  const v = $('#input')?.value; render(true);
   const ta = $('#input'); if (ta && v) { ta.value = v; ta.dispatchEvent(new Event('input')); }
 }
 function refreshPanel() { // Run 進行中寫入新檔案時，只重畫面板
@@ -844,9 +951,9 @@ function refreshPanel() { // Run 進行中寫入新檔案時，只重畫面板
 }
 function rerenderThread() { // 只重畫訊息區，保留輸入框內容
   const c = conv(); const th = $('#thread'); if (!c || !th) return render();
-  const stick = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
+  const stick = follows(th, 80);
   $('.thread-in', th).innerHTML = c.messages.map(renderMsg).join('');
-  hydrateCode(); refreshPanel();
+  hydrateCode(); refreshPanel(); tocSync();
   if (stick) th.scrollTop = th.scrollHeight;
   renderSide();
 }
@@ -857,12 +964,12 @@ function stream(m, html, done) {
   m.html = ''; m.streaming = true; let i = 0;
   const tick = () => {
     for (let k = 0; k < 2 && i < parts.length; k++) m.html += parts[i++];
-    const el = $(`#${m.id} .md`); if (el) { el.innerHTML = m.html + '<span class="caret"></span>'; const th = $('#thread'); if (th && th.scrollHeight - th.scrollTop - th.clientHeight < 120) th.scrollTop = th.scrollHeight; }
+    const el = $(`#${m.id} .md`); if (el) { el.innerHTML = m.html + '<span class="caret"></span>'; const th = $('#thread'); if (th && follows(th, 120)) th.scrollTop = th.scrollHeight; }
     if (i < parts.length) later(tick, 28); else { m.streaming = false; done?.(); }
   };
   tick();
 }
-function finishRun(c) { S.running = null; S.timers = []; render(); }
+function finishRun(c) { S.running = null; S.timers = []; render(true); }
 
 /* demo 以關鍵字模擬「模型判斷要不要用工具」：交代要產出檔案的工作時走工具流程，其餘直接回答 */
 const WANTS_TOOLS = /整理|摘要|報告|存成|存檔|寫入|寫成|產出|輸出|檔案|output/i;
@@ -899,7 +1006,7 @@ function toolRun(c, m, text) {
     const step = { no: 3, type: 'tool_call', name: 'write_file', level: 'L1', sum: path, path, code: SUMMARY, dur: '', status: rule ? 'running' : 'pending_approval', input: `{ "path": "${path}", "content": "# 筆記摘要\\n…" }` };
     m.run.steps.push(step);
     if (rule) { step.allow = `${rule.tool} · ${rule.glob}`; rerenderThread(); return later(() => finishWrite(c, m), 500); }
-    m.run.status = 'awaiting_approval'; S.running = null; S.timers = []; render(); // 等待核准：結束目前的工作，不佔用推論閘門
+    m.run.status = 'awaiting_approval'; S.running = null; S.timers = []; render(true); // 等待核准：結束目前的工作，不佔用推論名額
   }, 800);
 }
 function finishWrite(c, m) { // write_file 已核准（或符合 Allowlist Rule）：寫入並記為 Artifact，模型再整理回覆
@@ -948,7 +1055,7 @@ function renderMainChrome() { // 更新 composer 的忙碌狀態
 
 function send(text) {
   text = (text ?? $('#input')?.value ?? '').trim(); if (!text) return;
-  if (S.running) return ToastService.info('另一個 Run 還在進行。demo 一次只模擬一個 Run；實際上會進入推論閘門排隊。');
+  if (S.running) return ToastService.info('另一個 Run 還在進行。demo 一次只模擬一個 Run；實際上會排隊等待推論名額。');
   let c = conv();
   if (!c) { // 新對話送出第一則訊息：對話出現在側邊欄，Workspace 就此鎖定
     const d = S.draft; let ws = d.ws;
@@ -981,7 +1088,7 @@ function send(text) {
 function stop() {
   S.timers.forEach(clearTimeout); S.timers = []; const c = conv(); const m = c.messages.at(-1);
   m.streaming = false; m.queued = false; m.retrieving = false; m.loading = false; m.cancelled = true; if (m.run) { m.run.status = 'cancelled'; m.run.steps.forEach((s) => { if (s.status === 'running' || s.status === 'pending_approval') { s.status = 'failed'; s.dur = '已取消'; } }); }
-  S.running = null; render();
+  S.running = null; render(true);
 }
 
 function openCite(n) {
@@ -1011,6 +1118,7 @@ const SEL = {
   'def-ws-id': (v) => { SETTINGS.wsId = v; S.draft = null; },
 };
 const ACT = {
+  toc: (el) => tocGo(+el.dataset.i),
   'new-conv': () => { location.hash = '#/chat'; }, nav: () => $('#app').classList.toggle('nav-open'),
   theme: () => { const r = document.documentElement; if (r.dataset.theme === 'dark') delete r.dataset.theme; else r.dataset.theme = 'dark'; render(); },
   panel: () => { const c = cur(); if (!c) return; S.panelOpen[panelKey(c)] = !panelOpen(c); renderKeep(); },

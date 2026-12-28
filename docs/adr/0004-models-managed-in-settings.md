@@ -3,7 +3,7 @@
 到 v0.11 為止，可用的模型與它們的能力標記寫在設定檔，api 只能向 Ollama 查詢模型清單。P0 實測後決定以 `gemma4:e4b` 為預設 Chat 模型、`gemma4:12b` 為備用，同時希望之後有新模型釋出時能直接下載使用，預設模型也能隨需求調整，不必修改設定檔再重啟服務。因此改為：
 
 1. **可用的模型以 Ollama 已安裝的清單為準。** 每個模型的設定（是否顯示在模型選單、`tools` / `vision` 能力標記、`num_ctx`）存於 `model_settings`，預設 Chat 模型存於 `system_meta`，都由使用者在 `/settings` 調整。設定檔只提供初值。
-2. **模型管理（清單、下載、移除）由 api 透過 `services/ollama_client.py` 直接呼叫 Ollama**，不經過推論閘門。推論仍然只在 worker 執行。
+2. **模型管理（清單、下載、移除）由 api 透過 `services/ollama_client.py` 直接呼叫 Ollama**，不需要推論名額。推論仍然只在 worker 執行。
 
 ## Considered Options
 

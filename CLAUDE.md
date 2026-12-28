@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 文件與寫作慣例
 
 - [CONTEXT.md](CONTEXT.md) 是術語表。文件與程式命名一律使用其中的術語，並避開每個術語下 `_Avoid_` 列出的說法（例如不說「任務 / Task」而說 Conversation 或 Run；不說「tag」而說 Category；不說「RAG」指稱自動檢索而說 Auto Retrieval）。
-- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.14，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
+- [docs/spec.md](docs/spec.md) 是系統規劃書，目前為 v0.15，版本變更紀錄在文件最後一節。修改規格時更新版本號與變更摘要。
 - [docs/adr/](docs/adr/) 存放架構決策紀錄，檔名 `NNNN-kebab-case.md`，格式為：標題、背景與決定、`## Considered Options`、`## Consequences`。推翻或新增重大決策時寫新的 ADR，並在 spec 中引用（例如「（ADR 0001）」）。
 - 文件以繁體中文撰寫，技術名詞保留英文。
 - [docs/ui-demo/](docs/ui-demo/) 是畫面 demo（單一 HTML，資料為假資料）。規格的畫面行為改變時一併更新。
@@ -33,9 +33,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **所有 Run 都在 Celery worker 執行**，不在 api 的請求生命週期內。worker 把事件寫入 Redis Streams（每個 Run 一個 stream），api 的 `GET /api/runs/{id}/events` 讀 stream 轉成 SSE，支援 `Last-Event-ID`。前端用 `POST` 送訊息拿 `run_id`，再用 `EventSource` 訂閱。
 - 客戶端斷線不會取消 Run；只有 `POST /api/runs/{id}/cancel` 會。
 - 一個對話同時只能有一個進行中的 Run（`runs` 的部分唯一索引，status ∈ queued / running / awaiting_approval），否則回 409。
-- 等待核准時 Run 進入 `awaiting_approval`、釋放推論閘門並結束 Celery 工作；核准 / 拒絕後重新排入工作，**從 `steps` 表重建上下文**續跑。因此 Step 的 input / output 必須完整寫入 DB。
+- 等待核准時 Run 進入 `awaiting_approval`、釋放推論名額並結束 Celery 工作；核准 / 拒絕後重新排入工作，**從 `steps` 表重建上下文**續跑。因此 Step 的 input / output 必須完整寫入 DB。
 - worker 定期更新 `runs.heartbeat_at`，beat 把失聯的 Run 標為 `failed`。Celery 不用 `acks_late`；Run 與 Step 的狀態一律以條件式 `UPDATE ... WHERE status = ...` 推進，更新到 0 列的一方必須放棄、不再寫入（spec P1「Run 的狀態轉換」），保證工具呼叫只執行一次，也避免已結束的 Run 被改寫。
-- Celery 佇列分 `runs`、`attachments`、`ingest`，各由獨立的 worker 服務消費。Redis 推論閘門跨行程、以單次模型呼叫為單位取得與釋放，有優先序：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest。
+- Celery 佇列分 `runs`、`attachments`、`ingest`，各由獨立的 worker 服務消費。Redis 推論名額跨行程共用、以單次模型呼叫為單位取得與釋放，有優先序：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest。
 
 **單一出入口原則**：`services/ollama_client.py` 是唯一呼叫 Ollama 的地方，`services/stt_client.py` 是唯一呼叫 whisper-server 的地方，`services/parsers/` 對外只提供 `parse(file) -> Markdown`。api 除了模型管理（清單、下載、移除）外不直接呼叫 Ollama，也不做推論。
 

@@ -20,6 +20,6 @@ ADR 0002「只保留 Conversation 一個實體」的決定不變，本篇取代�
 - 不能再用「對話是否綁定 Workspace」決定行為，三處規則隨之改變：
   - Auto Retrieval 適用於所有對話，並與 `search_notes` 工具並存。
   - 不具備 `tools` 能力的模型仍可選用，只是該 Run 沒有工具。
-  - 推論閘門的優先序改以 Step 區分（Run 的第一次模型呼叫優先於後續的模型呼叫），閘門因此以單次模型呼叫為單位取得與釋放。
+  - 推論名額的優先序改以 Step 區分（Run 的第一次模型呼叫優先於後續的模型呼叫），名額因此以單次模型呼叫為單位取得與釋放。
 - Workspace 的數量會隨對話增加。資料夾延後到第一個 Run 才由 worker 建立；刪除對話時一併處理沒有其他對話綁定的 Workspace。
 - 自動建立的 Workspace 沒有 Allowlist Rule，每次寫入都要核准。是否提供「新 Workspace 的預設規則」留待 P5 決定。
