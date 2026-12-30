@@ -6,9 +6,10 @@
 <title>Agent 平台｜畫面 Demo</title>
 <!--
   畫面 Demo（靜態原型，資料皆為假資料）
-  - 對應 docs/spec.md v0.15 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
+  - 對應 docs/spec.md v0.16 第 6 節的四個頁面：/chat、/workspaces、/knowledge、/settings
   - 每個對話都綁定一個 Workspace，要不要使用工具由模型判斷；沒有「聊天 / agent」模式之分（ADR 0003）
   - 地端模型在 /settings 管理：下載、移除、能力標記與預設 Chat 模型（ADR 0004）
+  - 連網工具由每個對話的「連網」開關控制，預設關閉；用過私人內容的對話，每次搜尋都要核准（ADR 0005）
   - 元件使用 Anchor UI v1.1.0（vendor/anchor-ui.js 為打包後的單一檔案，vendor/anchor-ui.css 為 tokens + reset）
   - 標示「自製」的區塊是 Anchor UI 目前沒有、需要在本專案另外做的元件
 -->
@@ -80,6 +81,7 @@
   .switch { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--color-text-secondary); cursor: pointer; }
   .switch input { appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--color-ghost-border); position: relative; cursor: pointer; transition: background var(--transition-base); margin: 0; }
   .switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform var(--transition-base); }
+  .switch input:disabled { opacity: .5; cursor: not-allowed; }
   .switch input:checked { background: var(--color-brand-600); }
   .switch input:checked::after { transform: translateX(14px); }
 
@@ -413,6 +415,7 @@ const WORKSPACES = [
   { id: 'w4', name: '20261225-a1b2', auto: true, created: true, list: [], rules: [] },
   { id: 'w5', name: '20261223-7c4e', auto: true, created: true, list: [], rules: [] },
   { id: 'w6', name: '20261222-3f9d', auto: true, created: true, list: [], rules: [] },
+  { id: 'w7', name: '20261225-e5c1', auto: true, created: true, list: [], rules: [] },
 ];
 const SOURCES = [
   { id: 's1', name: 'DevNote', type: 'git', uri: 'github.com/mirageapache/DevNote', commit: 'a41c9e2', synced: '今天 09:12', docs: 19, chunks: 467, status: 'synced' },
@@ -423,6 +426,11 @@ const CITES = {
   2: { path: '🗃️資料庫系統/PostgreSQL/pgvector.md', heading: 'pgvector › 查詢 › ef_search', category: '🗃️資料庫系統/PostgreSQL', text: '查詢時以 <code>SET hnsw.ef_search = 100;</code> 調整搜尋寬度（預設 40）。它不需要重建索引，是最先該調的參數；提高後召回上升、延遲增加。' },
   3: { path: '🤖AI 應用/RAG/檢索評測.md', heading: '檢索評測 › recall@k', category: '🤖AI 應用/RAG', text: '以固定的「問題 → 應命中文件」評測集量 recall@5。每次調整切塊或索引參數後重跑，與基準值比較，避免憑感覺調參。' },
 };
+/* 網頁來源：網址由後端依工具結果填入，不採用模型寫出的網址 */
+Object.assign(CITES, {
+  w1: { url: 'https://github.com/pgvector/pgvector', heading: 'github.com › pgvector README', text: '與 IVFFlat 相比，HNSW 的查詢效能較好（速度與召回的取捨），但建立較慢、使用較多記憶體。它沒有訓練步驟，資料表還沒有資料時就能建立索引。（示意：依 README 內容改寫）' },
+  w2: { url: 'https://example.com/', heading: 'example.com › 搜尋結果（示意）', text: 'demo 沒有真的上網，這是固定的假資料。' },
+});
 const PY = `import pandas as pd
 
 df = pd.read_csv("uploads/queries.csv")
@@ -495,6 +503,13 @@ const CONVS = [
 SET hnsw.ef_search = 100;  -- 召回不足時再提高</code></pre>
 <p>筆記另外提醒：調參前先建立評測集量 recall@5，之後每次調整都和基準值比較。<button class="cite" data-act="cite" data-n="3">3</button></p>` },
   ] },
+  { id: 'c6', title: '查證 HNSW 與 IVFFlat 的差異', group: '今天', ws: 'w7', ceiling: 'L1', auto: true, web: true, model: 'gemma4:e4b', messages: [
+    { role: 'user', text: '我的筆記說 pgvector 用 HNSW 就好，不需要 IVFFlat。幫我上網查證，官方文件現在還是這樣寫嗎？' },
+    { role: 'assistant', id: 'a-c6', model: 'gemma4:e4b', run: { status: 'awaiting_approval', artifacts: [], steps: [
+      { no: 1, type: 'model_call', name: '模型', sum: '筆記已由 Auto Retrieval 提供，需要上網查官方文件', dur: '1.5 s', status: 'ok', output: '1. web_search 找 pgvector 的官方說明\n2. web_fetch 讀取搜尋結果中的官方文件' },
+      { no: 2, type: 'tool_call', name: 'web_search', level: 'L0', sum: '「pgvector HNSW vs IVFFlat official documentation」', code: 'pgvector HNSW vs IVFFlat official documentation', dur: '', status: 'pending_approval', input: '{ "query": "pgvector HNSW vs IVFFlat official documentation" }' },
+    ] } },
+  ] },
   { id: 'c4', title: '修正 README 的安裝範例', group: '本週', ws: 'w2', ceiling: 'L1', auto: true, model: 'gemma4:e4b', messages: [
     { role: 'user', text: 'README 裡的安裝指令還是 npm，改成 pnpm。' },
     { role: 'assistant', id: 'a-c4', model: 'gemma4:e4b', meta: '65.1 tokens/s · 2.3 s', html: '<p>已把 <code>docs/README.md</code> 中 3 處 <code>npm install</code> 改為 <code>pnpm install</code>。</p>',
@@ -524,21 +539,25 @@ SET hnsw.ef_search = 100;  -- 召回不足時再提高</code></pre>
 ];
 
 /* /settings 中的預設值；model：預設 Chat 模型，從下一個新對話開始生效 */
-const SETTINGS = { model: 'gemma4:e4b', wsMode: 'auto', wsId: 'w3', ceiling: 'L1' };
+const SETTINGS = { model: 'gemma4:e4b', wsMode: 'auto', wsId: 'w3', ceiling: 'L1', search: 'tavily' }; // search：搜尋服務，空字串代表不使用
 const TOOLS = { L0: ['search_notes', 'list_files', 'read_file'], L1: ['write_file', 'edit_file'], L2: ['run_python', 'shell'] };
+const WEB_TOOLS = ['web_search', 'web_fetch']; // L0，但另外需要開啟對話的「連網」
+const webOn = (c) => !!(c.web && SETTINGS.search);
+/* priv：對話是否用過私人內容（知識庫片段、附件、檔案、L2 的輸出）；設定後不再改回，之後每次搜尋都要核准 */
+CONVS.forEach((c) => { c.priv = c.auto || c.messages.some((m) => m.atts || m.run?.steps.some((s) => s.type === 'tool_call' && !WEB_TOOLS.includes(s.name))); });
 
 const S = { route: 'chat', convId: 'c2', draft: null, wsId: 'w1', panelOpen: {}, running: null, timers: [], open: new Set(['a-c2:5']), draftAtt: null, recording: false, kbQuery: 'pgvector HNSW 參數怎麼選', kbHits: null, loaded: 'gemma4:12b', dl: null, partial: {} };
 const ymd = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
 const isDefaultWs = (w) => SETTINGS.wsMode === 'fixed' && SETTINGS.wsId === w.id;
 /* 新對話：建立時就綁定 Workspace（依設定自動建立，或使用指定的那一個），不詢問使用者；第一則訊息送出前可改綁 */
 const mkDraft = () => ({ id: null, title: '新對話', ws: SETTINGS.wsMode === 'fixed' && WORKSPACES.some((w) => w.id === SETTINGS.wsId) ? SETTINGS.wsId : 'auto',
-  autoName: `${ymd()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}`, ceiling: SETTINGS.ceiling, auto: true, model: SETTINGS.model, messages: [] });
+  autoName: `${ymd()}-${Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0')}`, ceiling: SETTINGS.ceiling, auto: true, web: false, model: SETTINGS.model, messages: [] });
 const conv = () => CONVS.find((c) => c.id === S.convId);
 const cur = () => conv() || S.draft; // 畫面上的對話：既有的，或尚未送出第一則訊息的新對話
 const wsOf = (c) => c.ws === 'auto' ? (c.autoWs ||= { id: null, name: c.autoName, auto: true, created: false, list: [], rules: [] }) : WORKSPACES.find((w) => w.id === c.ws);
 const wsPath = (w) => `workspace/${w.name}/`;
 const modelOf = (c) => MODELS.find((m) => m.id === c.model);
-const toolsFor = (c) => modelOf(c).tools ? Object.keys(TOOLS).filter((l) => l <= c.ceiling).flatMap((l) => TOOLS[l]) : [];
+const toolsFor = (c) => modelOf(c).tools ? [...Object.keys(TOOLS).filter((l) => l <= c.ceiling).flatMap((l) => TOOLS[l]), ...(webOn(c) ? WEB_TOOLS : [])] : [];
 const rate = (c) => (c.model === 'gemma4:12b' ? '30.4' : '64.6') + ' tokens/s'; // 取自 P0 實測的中位數
 const isBusy = (c) => !!c.id && (S.running === c.id || c.messages.at(-1)?.run?.status === 'awaiting_approval');
 const wide = () => matchMedia('(min-width: 1181px)').matches;
@@ -573,6 +592,8 @@ const CODE = {}; // aui-code-view 的內容要以 property 指定：render 時�
 const APPROVAL = {
   run_python: (w) => ({ title: '等待核准：執行程式', label: 'run_python 的程式碼', ok: '核准並執行',
     desc: `在 sandbox 中執行，只看得到 Workspace <b class="mono">${esc(w.name)}</b>，無網路。L2 工具每次都需要人工核准。` }),
+  web_search: () => ({ title: '等待核准：上網搜尋', label: '要送出的搜尋關鍵字', ok: '核准並搜尋',
+    desc: '關鍵字會送到外部的搜尋服務 <b>Tavily</b>。這個對話用過你的筆記或檔案，請確認其中沒有不想外流的內容。' }),
   write_file: (w, s) => ({ title: '等待核准：寫入檔案', label: `要寫入 ${s.path} 的內容`, ok: '核准並寫入',
     desc: `要在 Workspace <b class="mono">${esc(w.name)}</b> 寫入 <b class="mono">${esc(s.path)}</b>。這個 Workspace 沒有符合的 Allowlist Rule，所以需要核准。` }),
 };
@@ -614,7 +635,7 @@ function renderRun(m) {
 function renderMsg(m) {
   if (m.role === 'user') return `<div class="msg-user">${esc(m.text)}${m.atts ? `<div class="atts">${m.atts.map((a) => `<span class="att">${ico('file')}<span class="mono">${esc(a.name)}</span><span class="muted">${esc(a.note)}</span></span>`).join('')}</div>` : ''}</div>`;
   const arts = m.run?.artifacts?.length && m.run.status === 'done' ? `<div class="arts">${m.run.artifacts.map((a) => `<button class="art" data-act="file" data-path="${esc(a.path)}"><span class="art-ic">${ico('file')}</span><span><div class="art-name">${esc(a.path)}</div><div class="art-meta">${a.size} · Artifact</div></span><span class="badge ${a.change === 'created' ? 'new' : 'mod'}">${a.change === 'created' ? '新增' : '修改'}</span></button>`).join('')}</div>` : '';
-  const srcs = m.cites?.length ? `<div class="sources">${m.cites.map((n) => `<button class="src" data-act="cite" data-n="${n}"><b>${n}</b><span>${esc(CITES[n].heading)}</span></button>`).join('')}</div>` : '';
+  const srcs = m.cites?.length ? `<div class="sources">${m.cites.map((n) => `<button class="src" data-act="cite" data-n="${n}"><b>${CITES[n].url ? m.cites.indexOf(n) + 1 : n}</b><span>${esc(CITES[n].heading)}</span></button>`).join('')}</div>` : '';
   const done = !m.streaming && m.html;
   return `<div class="msg-ai" id="${m.id}">
     <div class="ai-head"><span class="ai-avatar">${ico('spark')}</span>${esc(m.model)}${m.queued ? ' · 排隊中（前面還有 1 個 Run）' : ''}${m.loading ? ' · 載入模型中…' : ''}${m.retrieving ? ' · Auto Retrieval：檢索知識庫中…' : ''}</div>
@@ -666,7 +687,12 @@ const wsOptions = (sel) => {
 };
 const LEVEL_NOTE = { L0: '唯讀：模型只能查筆記與讀檔。', L1: '寫入前需要你核准，符合 Allowlist Rule 的免核准。', L2: '執行程式每次都需要你核准，不能列入 Allowlist Rule。' };
 
-/* 對話設定：Workspace 名稱與資料夾路徑、第一則訊息前可改綁、Permission Ceiling、Auto Retrieval 開關，以及檔案樹 */
+function webNote(c) {
+  if (!SETTINGS.search) return '尚未設定搜尋服務，請先到<a href="#/settings" style="color:var(--color-link)">設定頁</a>選擇。';
+  if (!webOn(c)) return '模型不能上網。開啟後可以搜尋與讀取網頁，搜尋關鍵字會送到外部服務，處理敏感內容時請保持關閉。';
+  return `模型可以搜尋與讀取網頁，下一個 Run 生效。${c.priv ? '這個對話用過你的筆記或檔案，每次搜尋都需要核准。' : c.auto ? 'Auto Retrieval 會把筆記放進對話，因此每次搜尋都需要核准。' : '還沒有用過筆記或檔案，搜尋免核准；用過之後每次都需要核准。'}`;
+}
+/* 對話設定：Workspace 名稱與資料夾路徑、第一則訊息前可改綁、Permission Ceiling、Auto Retrieval 與連網開關，以及檔案樹 */
 function renderPanel(c, w) {
   const locked = c.messages.length > 0; const md = modelOf(c); const path = wsPath(w);
   const others = CONVS.filter((x) => x.ws === w.id && x !== c).length;
@@ -691,6 +717,9 @@ function renderPanel(c, w) {
       <section class="set"><div class="row"><h3 class="grow">Auto Retrieval</h3><label class="switch"><input type="checkbox" name="auto-retrieval" data-act="auto" aria-label="Auto Retrieval" ${c.auto ? 'checked' : ''}></label></div>
         <p class="set-note">每個 Run 開始前自動檢索知識庫一次。模型也可以用 <span class="mono">search_notes</span> 追加查詢。</p>
       </section>
+      <section class="set"><div class="row"><h3 class="grow">連網</h3><label class="switch"><input type="checkbox" name="web-access" data-act="web" aria-label="連網" ${webOn(c) ? 'checked' : ''} ${SETTINGS.search ? '' : 'disabled'}></label></div>
+        <p class="set-note">${webNote(c)}</p>
+      </section>
       <section class="set"><h3>檔案</h3>${treeFor(c, w)}</section>
       <section class="set"><div class="row"><h3 class="grow">Allowlist Rule</h3>${w.id ? `<aui-button variant="ghost" size="sm" data-act="goto-ws" data-ws="${w.id}">管理</aui-button>` : ''}</div>
         ${w.rules.map((r) => `<div class="rule">${ico('check')}<span class="mono">${esc(r.tool)}</span><span class="mono muted">${esc(r.glob)}</span></div>`).join('') || '<p class="set-note">尚無規則：每次寫入都需要核准。</p>'}
@@ -700,7 +729,7 @@ function renderPanel(c, w) {
 }
 
 const PLACEHOLDER = '問點什麼，或交代一件工作…';
-const hintRow = (c) => `<div class="hint"><span>${modelOf(c).tools ? `工具上限 ${c.ceiling}` : `${esc(c.model)} 不支援 tools，不提供工具`} · Auto Retrieval ${c.auto ? '開啟' : '關閉'}</span>${modelMenu(c.model)}</div>`;
+const hintRow = (c) => `<div class="hint"><span>${modelOf(c).tools ? `工具上限 ${c.ceiling}` : `${esc(c.model)} 不支援 tools，不提供工具`} · Auto Retrieval ${c.auto ? '開啟' : '關閉'}${webOn(c) && modelOf(c).tools ? ' · 連網開啟' : ''}</span>${modelMenu(c.model)}</div>`;
 
 function renderChat() {
   const c = cur() || (S.draft = mkDraft()); const w = wsOf(c); const open = panelOpen(c);
@@ -812,8 +841,8 @@ function renderModels() {
     <div class="card-body form" style="border-top:1px solid var(--color-border)">
       <p class="set-note">能力標記的初值由 Ollama 回報。「未實測」表示還沒跑過工具判斷實測，模型可能該用工具時沒有用，或用錯工具。不支援 tools 的模型仍可選用，該次 Run 不提供工具。</p>
       <p class="set-note"><span class="mono">num_ctx</span> 是模型一次能讀入的長度。調大可以保留更多歷史，但等待第一個字的時間可能變長。修改後從下一個 Run 生效，第一次回覆會因為重新載入模型而較慢。</p>
-      <dl class="kv"><dt>Embedding 模型</dt><dd><span class="mono">${EMBEDDING.id}</span> <span class="muted">${EMBEDDING.dim} 維 · ${gb(EMBEDDING.size)}。全系統唯一，更換需要重算所有向量，不在這裡切換或移除</span></dd>
-        <dt>STT 模型</dt><dd><span class="mono">large-v3-turbo（q5）</span> <span class="muted">由 whisper-server 常駐載入，約佔 0.8 GB 記憶體，不由 Ollama 管理</span></dd></dl>
+      <dl class="kv"><dt>Embedding 模型</dt><dd><span class="mono">${EMBEDDING.id}</span> <aui-tag size="sm" preserve-case variant="success">已安裝</aui-tag> <span class="muted">${EMBEDDING.dim} 維 · ${gb(EMBEDDING.size)}。全系統唯一，更換需要重算所有向量，不在這裡切換或移除</span></dd>
+        <dt>STT 模型</dt><dd><span class="mono">large-v3-turbo-q5_0</span> <aui-tag size="sm" preserve-case variant="success">可用</aui-tag> <span class="muted">由 whisper-server 載入，不由 Ollama 管理。更換時需手動下載模型檔並修改設定檔</span></dd></dl>
     </div>`;
 }
 const refreshModels = () => { const el = $('#models'); if (el) el.innerHTML = renderModels(); };
@@ -861,6 +890,13 @@ function renderSettings() {
         <aui-field label="KEEP_ALIVE" description="閒置多久後卸載模型"><aui-input value="10m"></aui-input></aui-field>
       </div>
       <aui-field label="System prompt"><aui-input multiline rows="4" value="你是一個在使用者本機執行的助理。以繁體中文回答，技術名詞保留英文。能直接回答就不要呼叫工具。引用知識庫內容時標上來源編號。"></aui-input></aui-field>
+    </div></section>
+    <section class="card"><div class="card-head"><div><h2>連網</h2><p>選擇搜尋服務後，才能在個別對話的設定中開啟連網；新對話一律預設關閉</p></div></div><div class="card-body form">
+      <div class="form-grid">
+        <aui-field label="搜尋服務"><div><select class="sel" name="search-provider" aria-label="搜尋服務" data-sel="search" style="width:100%"><option value="" ${SETTINGS.search ? '' : 'selected'}>不使用</option><option value="tavily" ${SETTINGS.search ? 'selected' : ''}>Tavily</option></select></div></aui-field>
+        <aui-field label="API key" description="只能寫入，儲存後不再顯示"><aui-input type="password" placeholder="已設定，輸入新的 key 可更換"></aui-input></aui-field>
+      </div>
+      <p class="set-note">搜尋關鍵字會送到外部服務。對話用過筆記、附件或檔案後，每次搜尋都會先讓你確認關鍵字。</p>
     </div></section>
     <section class="card"><div class="card-head"><div><h2>Run 的限制</h2><p>以下皆為初值</p></div></div><div class="card-body form-grid">
       <aui-field label="最大 Step 數"><aui-input type="number" value="20"></aui-input></aui-field>
@@ -984,6 +1020,34 @@ const REPLY_L0 = `<p>依筆記整理的重點如下：</p>${SUMMARY_HTML}<p>這�
 const REJECT_WRITE = `<p>了解，我不寫入檔案，摘要直接放在這裡：</p>${SUMMARY_HTML}<p>之後想存成檔案的話，再跟我說一聲，我會重新送出核准。</p>`;
 const directReply = (c, md) => `<p>這是 demo 的固定回覆。${md.tools ? '模型判斷這個問題可以直接回答，所以 Run 只有一個 Step，畫面上不會出現時間軸。' : `<code>${esc(md.id)}</code> 不支援 tools，這個 Run 沒有提供工具定義，模型只能直接回答。`}</p><p>${c.auto ? 'Auto Retrieval 開啟，Run 開始前先檢索了知識庫，回答中以編號標示來源<button class="cite" data-act="cite" data-n="1">1</button>，下方的來源晶片可以點開看原文。<button class="cite" data-act="cite" data-n="3">3</button>' : 'Auto Retrieval 已關閉，所以這次沒有檢索知識庫。'}</p><p>回覆是逐 token 串流的；串流期間輸入區只會留下「停止」。想看模型自行使用工具的情況，可以交代一件要產出檔案的工作，例如「把 PostgreSQL 的筆記整理成摘要，存成檔案」（demo 以關鍵字模擬模型的判斷）。</p>`;
 
+/* 需要上網的問題：連網開啟時搜尋並讀取網頁，關閉時直接說明無法取得，不猜測 */
+const WANTS_WEB = /上網|查證|天氣|新聞|股價|最新/;
+const noWeb = (c, md) => `<p>我沒有辦法取得即時資訊，也不想用猜的回答你。</p><p>${md.tools ? '如果要我上網查，請在對話設定開啟「連網」，再問一次。' : `<code>${esc(md.id)}</code> 不支援 tools，無法使用連網工具；請換成支援 tools 的模型。`}</p><p>這是 demo 的固定回覆。</p>`;
+function webRun(c, m, text) {
+  const q = text.replace(/[，。？！、,.?!\s]+/g, ' ').trim().slice(0, 40); const ask = c.priv;
+  m.run = { status: ask ? 'awaiting_approval' : 'running', artifacts: [], steps: [
+    { no: 1, type: 'model_call', name: '模型', sum: '判斷需要上網查詢', dur: '1.4 s', status: 'ok', output: '1. web_search 搜尋\n2. web_fetch 讀取搜尋結果中的網頁' },
+    { no: 2, type: 'tool_call', name: 'web_search', level: 'L0', sum: `「${q}」${ask ? '' : ' · 沒有用過筆記或檔案，免核准'}`, code: q, dur: '', status: ask ? 'pending_approval' : 'running', input: JSON.stringify({ query: q }) },
+  ] };
+  if (ask) { S.running = null; S.timers = []; return render(true); }
+  rerenderThread(); later(() => finishSearch(c, m), 900);
+}
+function finishSearch(c, m) { // 搜尋完成 → 讀取搜尋結果中的網頁（網址有來源，免核准）→ 整理回覆
+  const s = m.run.steps.at(-1); const k = c.id === 'c6' ? 'w1' : 'w2'; const url = CITES[k].url;
+  s.status = 'ok'; s.dur = '820 ms'; s.output = `[1] ${CITES[k].heading}\n    ${url}\n…（共 5 筆）`;
+  m.run.steps.push({ no: s.no + 1, type: 'tool_call', name: 'web_fetch', level: 'L0', sum: `${url} · 來自搜尋結果`, dur: '', status: 'running', input: JSON.stringify({ url }) }); rerenderThread();
+  later(() => {
+    const f = m.run.steps.at(-1); f.status = 'ok'; f.dur = '1.1 s'; f.output = `${CITES[k].text}\n…（網頁文字，截到約 3,000 tokens）`;
+    m.run.steps.push({ no: f.no + 1, type: 'model_call', name: '模型', sum: '比對並整理結果', dur: '', status: 'running' });
+    m.cites = c.auto ? [1, k] : [k]; rerenderThread();
+    const ref = (n, no) => `<button class="cite" data-act="cite" data-n="${n}">${no}</button>`;
+    const html = k === 'w1'
+      ? `<p><strong>大致相符，但「不需要 IVFFlat」說得太絕對。</strong></p><ul><li><strong>相符</strong>：官方說明指出 HNSW 的查詢效能比 IVFFlat 好，而且沒有訓練步驟，資料表是空的也能建立索引。${ref('w1', 2)}</li><li><strong>筆記沒提到的</strong>：HNSW 建立較慢，也使用較多記憶體。${ref('w1', 2)}</li></ul><p>你的筆記只有 400 多個 chunk，這兩個缺點影響不大，用 HNSW 的預設值仍然合適。${ref(1, 1)}</p>`
+      : `<p>這是 demo 的固定回覆，沒有真的上網。實際上模型會依讀到的網頁回答，並以編號標示來源。${ref(k, c.auto ? 2 : 1)}</p>`;
+    later(() => stream(m, html, () => { const l = m.run.steps.at(-1); l.status = 'ok'; l.dur = '3.6 s'; m.run.status = 'done'; m.meta = `${rate(c)} · 共 7.1 s`; finishRun(c); }), 600);
+  }, 1000);
+}
+
 /* 模型決定使用工具的 Run：查筆記 → 寫檔。寫檔是 L1，Workspace 沒有符合的 Allowlist Rule 時停下來等核准 */
 function toolRun(c, m, text) {
   const w = wsOf(c); const canWrite = c.ceiling >= 'L1';
@@ -1024,6 +1088,7 @@ function approve() {
   if (s.status !== 'pending_approval') return; // 重複送出的核准，不會讓同一個工具呼叫執行兩次
   S.running = c.id; m.run.status = 'running'; s.status = 'running'; S.open.delete(`${m.id}:${s.no}`); rerenderThread(); renderMainChrome();
   if (s.name === 'write_file') return later(() => finishWrite(c, m), 500);
+  if (s.name === 'web_search') return later(() => finishSearch(c, m), 900);
   later(() => {
     wsOf(c).list.push('output/query-stats.csv'); m.run.artifacts.push({ path: 'output/query-stats.csv', change: 'created', size: '212 B' });
     s.status = 'ok'; s.dur = '1.4 s'; s.output = '           count   mean  median\ncategory\naggregate    612  142.3   128.0\njoin        1104   86.7    74.5\nupdate       728   31.2    22.1\nselect      2368   11.9     9.3';
@@ -1037,12 +1102,12 @@ function approve() {
   }, 1500);
 }
 async function reject() {
-  const c = conv(); const m = c.messages.at(-1); const s = m.run.steps.at(-1); const py = s.name === 'run_python';
-  const reason = await AlertService.prompt({ title: `拒絕 ${s.name}`, message: '理由會回饋給模型，讓它換個做法。可以留空。', inputLabel: '理由（選填）', defaultValue: py ? '先不要執行程式，只要報告就好' : '不用存檔，直接回覆就好', confirmText: '拒絕並回饋', cancelText: '返回' });
+  const c = conv(); const m = c.messages.at(-1); const s = m.run.steps.at(-1); const py = s.name === 'run_python'; const web = s.name === 'web_search';
+  const reason = await AlertService.prompt({ title: `拒絕 ${s.name}`, message: '理由會回饋給模型，讓它換個做法。可以留空。', inputLabel: '理由（選填）', defaultValue: py ? '先不要執行程式，只要報告就好' : web ? '不要上網，用現有的資料回答就好' : '不用存檔，直接回覆就好', confirmText: '拒絕並回饋', cancelText: '返回' });
   if (reason === null || s.status !== 'pending_approval') return;
   S.running = c.id; m.run.status = 'running'; s.status = 'rejected'; s.reason = reason; s.dur = '已拒絕';
   m.run.steps.push({ no: s.no + 1, type: 'model_call', name: '模型', sum: '收到拒絕，調整做法', dur: '', status: 'running' }); rerenderThread(); renderMainChrome();
-  later(() => stream(m, !py ? REJECT_WRITE :
+  later(() => stream(m, web ? '<p>了解，我不上網搜尋。</p><p>現有的筆記可以回答一部分，但<strong>沒有經過查證</strong>，內容是否仍與官方文件一致，我無法確定。之後想查的話，再跟我說一聲，我會重新送出核准。</p>' : !py ? REJECT_WRITE :
 `<p>了解，我不執行程式。</p><p><strong>比較報告</strong>已寫入 <code>output/db-comparison.md</code>，依筆記整理了資料模型、交易與索引三個面向。</p><p>查詢耗時的統計<strong>沒有做</strong>：<code>queries.csv</code> 有 4,812 列，不執行程式的話我只能讀前幾列，算出來的數字不可靠。之後想做的話，再跟我說一聲，我會重新送出核准。</p>`, () => {
     m.run.steps.at(-1).status = 'ok'; m.run.steps.at(-1).dur = '3.0 s'; m.run.status = 'done'; m.meta = `${rate(c)} · 共 5.4 s`; finishRun(c);
   }), 900);
@@ -1060,7 +1125,7 @@ function send(text) {
   if (!c) { // 新對話送出第一則訊息：對話出現在側邊欄，Workspace 就此鎖定
     const d = S.draft; let ws = d.ws;
     if (ws === 'auto') { ws = 'w' + Date.now(); WORKSPACES.push({ ...wsOf(d), id: ws }); }
-    c = { id: 'n' + Date.now(), title: text.slice(0, 18), group: '今天', ws, ceiling: d.ceiling, auto: d.auto, model: d.model, messages: [] };
+    c = { id: 'n' + Date.now(), title: text.slice(0, 18), group: '今天', ws, ceiling: d.ceiling, auto: d.auto, web: d.web, model: d.model, messages: [] };
     CONVS.unshift(c); S.convId = c.id; S.draft = null;
     if ('draft' in S.panelOpen) { S.panelOpen[c.id] = S.panelOpen.draft; delete S.panelOpen.draft; }
     history.replaceState(null, '', `#/chat/${c.id}`);
@@ -1068,6 +1133,7 @@ function send(text) {
   const w = wsOf(c); w.created = true; // 資料夾由 worker 在這個對話的第一個 Run 開始時建立
   let atts; // 上傳檔照常解析供 prompt 使用，另外由 worker 複製一份到 Workspace 的 uploads/
   if (S.draftAtt) { const p = uniquePath(w, `uploads/${S.draftAtt.name}`); w.list.push(p); atts = [{ name: S.draftAtt.name, note: `已複製到 ${p}` }]; S.draftAtt = null; }
+  if (c.auto || atts) c.priv = true;
   const m = { role: 'assistant', id: 'a' + Date.now(), model: c.model, queued: true };
   c.messages.push({ role: 'user', text, atts }, m); S.running = c.id; render();
   const md = modelOf(c); const useTools = md.tools && WANTS_TOOLS.test(text); // 模型不支援 tools 時不提供工具定義
@@ -1079,7 +1145,8 @@ function send(text) {
       go();
     }, c.auto ? 900 : 100);
     const go = () => {
-      if (useTools) return toolRun(c, m, text);
+      if (WANTS_WEB.test(text)) return webOn(c) && md.tools ? webRun(c, m, text) : stream(m, noWeb(c, md), () => { m.meta = `${rate(c)} · 1.2 s`; finishRun(c); });
+      if (useTools) { c.priv = true; return toolRun(c, m, text); }
       m.cites = c.auto ? [1, 3] : []; rerenderThread();
       stream(m, directReply(c, md), () => { m.meta = `${rate(c)} · 3.4 s`; finishRun(c); });
     };
@@ -1092,7 +1159,12 @@ function stop() {
 }
 
 function openCite(n) {
-  const c = CITES[n]; const d = $('#drawer'); d.heading = `來源 [${n}]`;
+  const c = CITES[n]; const d = $('#drawer'); d.heading = c.url ? '網頁來源' : `來源 [${n}]`;
+  if (c.url) {
+    $('#drawer-body').innerHTML = `<div><div style="font-weight:600">${esc(c.heading)}</div><a class="mono" style="color:var(--color-link);overflow-wrap:anywhere" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.url)}</a></div>
+      <div class="excerpt">${esc(c.text)}</div><p class="notice">${ico('shield')}網頁內容來自外部，不一定正確；重要的結論請開啟原文確認。</p>`;
+    d.open = true; return;
+  }
   $('#drawer-body').innerHTML = `<div><div style="font-weight:600">${esc(c.heading)}</div><div class="mono muted" style="margin-top:4px">${esc(c.path)}</div></div>
     <div class="row"><aui-tag size="sm" preserve-case variant="neutral">Category：${esc(c.category)}</aui-tag><aui-tag size="sm" preserve-case variant="brand">DevNote</aui-tag></div>
     <div class="excerpt">${c.text}</div><p class="notice">${ico('info')}這是被放進 prompt 的片段原文，不是整篇筆記。</p>`;
@@ -1116,6 +1188,7 @@ const SEL = {
   ws: (v) => { S.draft.ws = v; renderKeep(); }, // 第一則訊息送出前改綁
   'def-model': (v) => setDefaultModel(v),
   'def-ws-id': (v) => { SETTINGS.wsId = v; S.draft = null; },
+  search: (v) => { SETTINGS.search = v; ToastService.info(v ? '已選擇 Tavily，可以在對話設定中開啟連網' : '已停用搜尋服務，所有對話都不能連網'); },
 };
 const ACT = {
   toc: (el) => tocGo(+el.dataset.i),
@@ -1169,6 +1242,7 @@ const ACT = {
     refreshModels(); renderSide(); ToastService.success(`已移除 ${id}`); },
   save: () => ToastService.success('設定已儲存，下一個 Run 與之後建立的對話生效'),
   auto: (el) => { cur().auto = el.checked; renderKeep(); },
+  web: (el) => { cur().web = el.checked; renderKeep(); ToastService.info(`連網已${el.checked ? '開啟' : '關閉'}，下一個 Run 生效`); },
 };
 function renderMainOrNew(keep) { if (conv()) renderMainChrome(); else render(); const ta = $('#input'); if (ta && keep) ta.value = keep; }
 
@@ -1178,7 +1252,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
-  if (t.matches?.('input[data-act="auto"]')) return ACT.auto(t);
+  if (t.matches?.('input[data-act="auto"], input[data-act="web"]')) return ACT[t.dataset.act](t);
   if (t.matches?.('[data-mset]')) return setModel(t.dataset.model, t.dataset.mset, t);
   if (t.matches?.('select[data-sel]')) return SEL[t.dataset.sel]?.(t.value);
   if (t.id === 'src-type') { const folder = t.value === 'folder'; $('#src-uri').closest('aui-field').label = folder ? '容器內路徑' : 'Git 倉庫網址'; $('#src-uri').placeholder = folder ? '/sources/<name>' : 'https://github.com/…'; $('#src-note').hidden = !folder; return; }

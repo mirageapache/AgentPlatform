@@ -1,11 +1,11 @@
-# Agent 平台｜系統規劃書 v0.15
+# Agent 平台｜系統規劃書 v0.16
 
-> 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)；版本變更紀錄見第 9 節。
+> 術語定義見根目錄 [`CONTEXT.md`](../CONTEXT.md)；重大架構決策見 [`docs/adr/`](./adr/)；版本變更紀錄見 [`spec-changelog.md`](./spec-changelog.md)。
 
 **閱讀方式**
 
 - 第 1–4 節是總覽：要做什麼、系統由哪些概念組成、起步時的架構長什麼樣。
-- 第 5 節依開發階段（P0–P5）說明每一階段要加入的功能與機制。**實作某一階段時，只需要讀該階段與它之前的內容。**
+- 第 5 節依開發階段（P0–P6）說明每一階段要加入的功能與機制。**實作某一階段時，只需要讀該階段與它之前的內容。**
 - 第 6 節是完整參考（最終的服務拓撲、API、資料表、前端），實作時查閱用。
 
 ## 1. 目標與範圍
@@ -16,11 +16,11 @@
 
 1. 多模態對話
 2. 知識庫 + RAG（第一個 Knowledge Source 為 DevNote 開發筆記庫）
-3. 多步驟工作：模型在對話中自行判斷是否需要工具，在該對話的 Workspace 內搜尋筆記、讀寫檔案、執行程式
+3. 多步驟工作：模型在對話中自行判斷是否需要工具，在該對話的 Workspace 內搜尋筆記、讀寫檔案、執行程式，並可在使用者開啟後上網查證資料
 
 **非目標（v1 不做）**：多人協作、商業化、行動 App、模型微調、雲端部署。
 
-**設計原則**：單機優先；模型層可抽換（只依賴 Ollama 與 STT 服務的 HTTP API）；所有 agent 動作可追蹤、可中斷、可人工核准。
+**設計原則**：單機優先；模型層可抽換（只依賴 Ollama 與 STT 服務的 HTTP API）；所有 agent 動作可追蹤、可中斷、可人工核准；模型與資料留在本機，預設不連網。
 
 ## 2. 核心概念
 
@@ -51,7 +51,7 @@ erDiagram
 - **每個 Run 由模型自行判斷要不要使用工具**，使用者不需要切換「聊天」與「agent」模式：
   - 不需要工具：直接回答，Run 只有一個 Step（一次模型呼叫）。
   - 需要工具：Run 有多個 Step，模型呼叫工具、在 Workspace 中產出檔案。
-- 模型能使用哪些工具，由對話的 Permission Ceiling 決定。
+- 模型能使用哪些工具，由對話的 Permission Ceiling 決定；連網的工具另外由 Web Access 開關控制（P6）。
 - P1–P3 還沒有工具，所有 Run 都只有一個 Step；Workspace 與工具從 P4 開始加入。
 
 **與工具相關的延伸概念**（P4、P5 才會用到）
@@ -61,6 +61,7 @@ erDiagram
 - **Approval**：使用者對單一工具呼叫的放行或拒絕。
 - **Allowlist Rule**：「工具 + Workspace 內路徑 glob」，設定在 Workspace 上，符合者免核准；L2 永遠不能列入。
 - **Artifact**：某個 Run 在 Workspace 中新增或修改的檔案。
+- **Web Access**（P6）：對話層級的開關，預設關閉；開啟後模型才能搜尋與讀取網頁。
 
 ## 3. 模型與硬體策略
 
@@ -69,7 +70,7 @@ erDiagram
 | Chat 模型 | 對話、RAG 回答、agent 規劃 | 4B–12B 量化，需支援 tool calling。預設 `gemma4:e4b`；`gemma4:12b` 為可選的備用模型（見「P0 實測結果」） |
 | Vision 模型 | 圖片理解 | 由 Chat 模型兼任，不另外載入模型；含圖片的訊息建議使用 `gemma4:12b`（見「P0 實測結果」） |
 | Embedding 模型 | RAG 向量化 | 小型專用模型，全系統只用一個。暫定 `embeddinggemma`（768 維，見「P0 實測結果」） |
-| STT 模型 | 語音轉文字 | Whisper 系列，需支援中英混合。暫定 `large-v3-turbo`（q5 量化，見「P0 實測結果」） |
+| STT 模型 | 語音轉文字 | Whisper 系列，需支援中英混合。暫定 `large-v3-turbo`（q5 量化，見「P0 實測結果」），備用候選為 Breeze ASR 25（尚未實測） |
 
 - 不採用中國廠商的模型（例如 Qwen、DeepSeek、bge），適用於所有角色。
 - 24GB 統一記憶體，Ollama 回報 GPU 可用約 17.8GB。原訂模型加 KV cache 控制在 10–12GB 內，但 `gemma4:12b` 實測最高用到 16.3GB，記憶體預算以 17GB 計。
@@ -111,6 +112,9 @@ erDiagram
 
 - 未量化的 `large-v3-turbo`（1.6GB）沒有明顯較好，因此採用量化版。
 - 在 initial prompt 放入名詞清單只修正了少數錯誤。
+- **備用候選：Breeze ASR 25**（聯發科，Apache 2.0，尚未下載與實測）。以 Whisper large-v2 微調，針對台灣華語與中英夾雜；開發者公布的中英夾雜測試（ASCEND-MIX）錯誤率為 16.38%，Whisper large-v3 為 25.13%。
+  - 有 whisper.cpp 可用的 ggml 格式，預期只需更換模型檔與設定檔。ggml 檔由第三方轉換，也可以用官方模型自行轉換。
+  - q5 量化版約 1.1GB，大於目前的 574MB；採用前以 P0 的同一份稿子比較技術名詞、速度與記憶體。
 
 **P0 實測結果（Embedding，2026-12-27）**
 
@@ -224,6 +228,7 @@ flowchart LR
 | P3 | `worker-ingest`（`ingest` 佇列）、`data/kb/`、folder 類型 Source 的唯讀掛載 | 知識庫同步與 embedding |
 | P4 | `workspace/` 掛載（api 唯讀、worker 讀寫） | Workspace 與 L0 工具 |
 | P5 | `sandbox` 服務與 `sandbox` 網路 | L2 程式執行 |
+| P6 | `egress` 服務與 `egress` 網路 | 連網搜尋與讀取網頁 |
 
 完整的最終拓撲、掛載與網路劃分見第 6.1 節。
 
@@ -248,7 +253,7 @@ flowchart LR
 
 - 串流、停止、重新生成、編輯後重送、自動產生標題、中途切換模型（下一個 Run 生效）。
 - 新對話使用預設 Chat 模型，可在 `ModelPicker` 改用其他已啟用的 Chat 模型（例如 `gemma4:12b`）。預設 Chat 模型由使用者在 `/settings` 設定，初值為 `gemma4:e4b`。
-- 輸出為 Markdown 富文字、程式碼區塊、表格、Mermaid 圖。
+- 輸出為 Markdown 富文字、程式碼區塊、表格、Mermaid 圖。不自動載入外部圖片（見 6.4「外部資源」）。
 
 **Run 執行模型**
 
@@ -273,13 +278,24 @@ Ollama 會重用與前一次請求開頭相同的部分，只重新讀入不同�
 1. system prompt 與工具定義（工具定義 P4）
 2. 全文附件（P2）
 3. 歷史訊息
-4. 這一回合的知識庫片段（P3）與 user 訊息
+4. 這一回合的現在時間、知識庫片段（P3）與 user 訊息
 
-- **system prompt 不放每回合會變的內容**（例如現在的時間）。需要時放在最後一則 user 訊息。
-- **知識庫片段只放在這一回合**，不留在歷史中；歷史裡的 user 訊息只保留使用者的原文。
+- **system prompt 不放每回合會變的內容**（例如現在的時間），一律放在最後一則 user 訊息（見「現在時間與即時資訊」）。
+- **現在時間與知識庫片段只放在這一回合**，不留在歷史中；歷史裡的 user 訊息只保留使用者的原文。
 - **截斷歷史時一次多截一些**：超過 token 預算時，從最舊的訊息開始截到預算的一半左右，而不是每回合只截掉一則。每次截斷都會讓其後的歷史全部重新讀入，分批截斷可以讓這件事每隔多個回合才發生一次。
 - 產生標題等其他請求不會讓對話的快取失效（P0 實測）。
 - 實測中以這個順序，第 3 回合起每回合只需重新讀入前一回合的問答與新的知識庫片段（約 2,400 tokens：`gemma4:e4b` 約 2.4 秒、`gemma4:12b` 約 11.5 秒）；附件排在歷史之後時，每回合都要重新讀入幾乎整個 prompt（約 6 秒與 29 秒）。
+
+**現在時間與即時資訊**
+
+模型不知道現在的時間，只能由 worker 在組 prompt 時寫入。
+
+- **每個 Run 都附上**，不判斷問題是否和時間有關。格式包含日期、星期、時間與時區，例如 `現在時間：2026-12-28（週一）19:10，Asia/Taipei`；星期由程式算好，不讓模型推算。這段文字不寫入 `messages`，畫面上也不顯示。
+- **同一個 Run 內固定不變**：以 `runs.created_at` 換算，等待核准後重建 prompt 時內容相同。重新生成會建立新的 Run，因此使用新的時間。
+- **時區取自使用者的電腦**：容器的時區預設是 UTC，不會跟隨電腦的設定，因此由前端以 `Intl.DateTimeFormat().resolvedOptions().timeZone` 取得，在每個 API 請求的 `X-Timezone` 標頭帶上（例如 `Asia/Taipei`）。api 建立 Run 時存入 `runs.timezone`；電腦的時區改變時，從下一個 Run 開始生效。
+- 標頭不存在或不是有效的時區名稱時，使用設定檔的預設時區（初值 `Asia/Taipei`），不拒絕請求。
+- 資料庫的時間一律存 UTC（`timestamptz`），只在組 prompt 與產生日期名稱（例如自動建立的 Workspace）時換算。
+- **沒有即時資訊時要直說**：P6 之前沒有連網的工具，P6 之後也只有開啟 Web Access 的對話才有，否則無法取得天氣、新聞、股價等資訊。system prompt 需寫明「沒有工具可查的即時資訊，直接說明無法取得，不要猜測」。加入這段文字與現在時間後，要重跑 `api/tests/tool_eval/`（P0 的實測沒有包含這兩項）。
 
 **重新生成與編輯後重送**
 
@@ -312,7 +328,7 @@ Run 的狀態只能依下表前進。每一次轉換都是條件式更新（`UPD
 | `queued` / `awaiting_approval` → `cancelled` | api 收到取消 | 狀態是兩者之一 | 改走下一列；Run 已結束則回 409 |
 | `running` → `cancelled` | worker 看到取消要求後 | 狀態是 `running` | 不做任何事 |
 
-- **worker 以 heartbeat 確認 Run 仍屬於自己**：更新 `heartbeat_at` 也是條件式更新（`WHERE id = ? AND status = 'running'`）。更新到 0 列代表 Run 已被回收，worker 立刻中止對 Ollama 的請求、停止發布事件、不再寫入。因此卡住後又恢復的 worker，最多再多跑一個 heartbeat 週期（10 秒）。
+- **worker 以 heartbeat 確認 Run 沒有被回收**：失聯回收只更新資料庫，不會讓 worker 停下來；worker 如果只是暫時卡住，恢復後並不知道 Run 已經結束。因此更新 `heartbeat_at` 也是條件式更新（`WHERE id = ? AND status = 'running'`），更新到 0 列代表 Run 已被 beat 回收，worker 立刻中止對 Ollama 的請求、停止發布事件、不再寫入。卡住後又恢復的 worker，最多再多跑一個 heartbeat 週期（10 秒）。
 - **結果與狀態在同一個交易寫入**：先做條件式更新，成功才寫入 assistant 訊息與 Step 的 output。
 - **取消執行中的 Run**：api 只記錄取消要求（條件式更新 `runs.cancel_requested_at`）並透過 Redis 通知 worker，回 202；由 worker 中止對 Ollama 的請求、保存已產生的部分回覆，再轉為 `cancelled`。worker 在 token 之間檢查通知，heartbeat 時也會讀取 `cancel_requested_at`，因此通知遺失時最多晚 10 秒。worker 已失聯時由失聯回收處理：有取消要求的 Run 標為 `cancelled`，而不是 `failed`。
 - **assistant 訊息**：Run 第一次轉為 `running` 時建立（`streaming`），P5 的接續工作沿用同一則；進入 `awaiting_approval` 時先保存已產生的內容；轉為終止狀態時，在同一個交易把它設為 `complete` / `error` / `cancelled`。由 worker 自己結束的 Run（含取消）會保存已產生的部分回覆；由 beat 回收的 Run 無法保存，內容為空。
@@ -332,7 +348,10 @@ Run 的狀態只能依下表前進。每一次轉換都是條件式更新（`UPD
 - **`num_ctx` 的可選範圍**：從固定選項中選擇（8192、16384、32768），不能自由輸入。超過模型支援長度（取自 Ollama）的選項不提供；預設值超過時，初值改用可選的最大值。大於 16384 的選項標示「記憶體未實測」，因為 P0 只測到 16384。
 - **`num_ctx` 的生效時機**：修改後從下一個 Run 開始生效。api 建立 Run 時把當時的值記錄在 `runs.num_ctx`，整個 Run（包含等待核准後的接續工作）都使用這個值。Ollama 在 `num_ctx` 改變時通常會重新載入模型，因此修改後的第一次回覆會比較慢。
 - **新下載的模型標示為「未實測」**：Ollama 回報的能力不代表工具判斷可靠。設為預設 Chat 模型之前，建議先跑 `api/tests/tool_eval/`；新對話的預設 Permission Ceiling（L1）是依實測過的模型決定的。
-- **Embedding 模型不在這裡切換**：它全系統唯一，更換需要重算所有向量，是另一個獨立的操作。STT 模型不由 Ollama 管理，也不在這裡。
+- **Embedding 模型只顯示、不切換**：它同樣由 Ollama 管理，但全系統唯一，更換需要重算所有向量，是另一個獨立的操作。這裡顯示設定檔指定的名稱，以及 Ollama 回報的大小；還沒安裝時顯示提示與下載按鈕，下載方式與 Chat 模型相同。
+- **STT 模型只顯示名稱與狀態**（P2）：它由 whisper-server 載入，不由 Ollama 管理，因此不能在這裡下載、切換或移除。
+  - 名稱來自設定檔，因為 whisper-server 沒有回報模型名稱的 API。更換模型檔時，設定檔要一起修改，否則顯示的名稱會與實際不同。
+  - 狀態由 api 透過 `services/stt_client.py` 查詢 whisper-server 的 `GET /health`：回 200 為「可用」，回 503 為「載入中」，連不上或逾時（初值 2 秒）為「無法連線」。查詢失敗不影響模型清單的其他內容。
 - **模型管理不是推論**，不需要推論名額。清單、下載與移除由 api 透過 `services/ollama_client.py` 直接呼叫 Ollama；下載進度以 SSE 回傳，連線中斷時下載隨之取消，重新下載會從已完成的部分接續。
 - **切換 Chat 模型時先卸載前一個**：兩個 Chat 模型的記憶體最高值都約 16GB，不能同時留在記憶體。做法與是否需要設定 `OLLAMA_MAX_LOADED_MODELS` 待實測。
 
@@ -453,7 +472,7 @@ sequenceDiagram
 - 自動檢索只在 Run 開始時查一次，而且只能用使用者的原句查詢；`search_notes` 補足這個限制。
 - 同一個 Run 中已經放進 prompt 的片段，`search_notes` 不再回傳，避免同一份內容重複佔用 context。
 
-Run 流程在第 2 步前加入「（開啟自動檢索時）檢索知識庫」；prompt 順序變為 system + 附件內容 + 歷史 + 知識庫片段 + 這一回合的 user 訊息；知識庫片段不留在歷史中。
+Run 流程在第 2 步前加入「（開啟自動檢索時）檢索知識庫」；prompt 順序變為 system + 附件內容 + 歷史 + 現在時間 + 知識庫片段 + 這一回合的 user 訊息；知識庫片段不留在歷史中。
 
 **評測集**：在 `api/tests/rag_eval/` 維護「問題 → 應命中的筆記段落」，以 recall@5 量測。P0 已建立 81 題（由筆記標題寫成，涵蓋 19 篇筆記中的 18 篇；前 36 題筆記作者已看過）。本階段以正式的切塊與檢索管線量出基準值，之後每次調整切塊或檢索參數都重跑並與基準值比較。
 
@@ -472,12 +491,13 @@ Run 流程在第 2 步前加入「（開啟自動檢索時）檢索知識庫」�
 | L0 | 唯讀研究：搜尋筆記、讀檔、整理摘要 | `search_notes`、`list_files`、`read_file` | 不需要 | P4 |
 | L1 | 寫入 Workspace：產出報告、改檔 | `write_file`、`edit_file` | 預設需核准，符合 Allowlist Rule 者免核准 | P5 |
 | L2 | 執行程式 | `run_python` / `shell`（sandbox 服務，無網路，限 CPU / 記憶體 / 時間，只看得到目前的 Workspace） | 一律需核准，不可列入白名單 | P5 |
+| L0（需開啟 Web Access） | 連網：搜尋、讀取網頁 | `web_search`、`web_fetch` | 對話用過 Private Content 後，每次搜尋都需核准（見 P6） | P6 |
 
 **Workspace**
 
 - `workspace/` 下一個具名的子資料夾，是 agent 唯一能讀寫檔案的範圍。
 - **每個對話都綁定一個 Workspace**。建立對話時不詢問使用者，依 `/settings` 中「新對話的 Workspace」決定：
-  - **自動建立**（預設）：為這個對話建立一個新的 Workspace，名稱為建立日期加短碼（例如 `20261225-a1b2`）。
+  - **自動建立**（預設）：為這個對話建立一個新的 Workspace，名稱為建立日期（依使用者電腦的時區）加短碼（例如 `20261225-a1b2`）。
   - **指定既有的 Workspace**：使用者選定一個 Workspace，之後的新對話都綁定它。
 - **對話設定**顯示 Workspace 的名稱與資料夾路徑。第一則訊息送出前，可以在這裡改綁另一個既有的 Workspace（例如「整理筆記 → 再改寫報告」沿用同一個），因此一個 Workspace 可被多個對話共用。改綁後，原本自動建立、尚未使用的 Workspace 紀錄隨即刪除。
 - 對話的 Workspace 在第一則訊息送出後鎖定，不可更換，因為歷史訊息中的路徑都是相對於它的。
@@ -490,7 +510,7 @@ Run 流程在第 2 步前加入「（開啟自動檢索時）檢索知識庫」�
 **Permission Ceiling**
 
 - 對話層級的設定，代表允許使用的最高 Tool Level。超過上限的工具定義不會提供給模型；工具越少，小模型的 tool calling 越穩。
-- 它是控制工具範圍的唯一設定，沒有另外的「開啟 / 關閉 agent」開關。
+- 沒有另外的「開啟 / 關閉 agent」開關；連網的工具另外由 Web Access 控制（P6）。
 - 新對話的預設值可在 `/settings` 調整，初值為 L1：查詢、讀檔與寫檔的工具會提供給模型，L2 需由使用者在對話設定中調高。P0 的工具判斷實測已達標（見第 3 節）。（P4 只有 L0 工具，效果等同 L0。）
 - 隨時可以調整，從下一個 Run 開始生效。
 
@@ -545,9 +565,58 @@ sandbox 容器掛載整個 `workspace/`，但執行的程式碼看不到其他 W
 - 執行結束（含逾時、取消）時終止整個行程群組並丟棄 `/tmp`，不會有狀態殘留到下一次執行。
 - 建立 namespace 需要給 sandbox 容器額外的權限（自訂 seccomp profile 或 `CAP_SYS_ADMIN`）。這些權限只給 sandbox，不給 worker，子行程本身不保留任何權限。需先驗證這個做法在 Docker Desktop for Mac 上可行；若不可行，改為每個 Workspace 一個專屬 uid、目錄權限 `700`，子行程以該 uid 執行（同樣需實測檔案擁有者在 bind mount 上是否生效）。
 
-**Prompt injection 的影響範圍**：筆記與檔案內容都可能含有注入指令，無法靠規則禁止它們「觸發動作」；每個對話都附上工具定義之後，自動檢索帶進 prompt 的筆記片段也可能誘導模型呼叫工具。防線在於：Allowlist Rule 只能涵蓋 Workspace 內的寫入、L2 一律人工核准，因此注入的最大傷害被限制在 Workspace 內。
+**Prompt injection 的影響範圍**：筆記與檔案內容都可能含有注入指令，無法靠規則禁止它們「觸發動作」；每個對話都附上工具定義之後，自動檢索帶進 prompt 的筆記片段也可能誘導模型呼叫工具。防線在於：Allowlist Rule 只能涵蓋 Workspace 內的寫入、L2 一律人工核准，因此注入的最大傷害被限制在 Workspace 內。這個結論以「agent 不能連網、前端不載入外部資源」為前提；P6 加入連網後的限制見該階段。
 
 **驗收**：產出 Artifact，並可核准或拒絕每個動作；被拒絕後模型能改變做法；L2 程式無法讀寫其他 Workspace、連不到 db 與 redis。
+
+### P6 連網查證（時間待估）
+
+讓模型能上網搜尋與讀取網頁，用來查證資料、回答即時問題（ADR 0005）。依賴 P5 的核准機制，因此排在其後。
+
+**Web Access**
+
+- 對話層級的開關，與 Permission Ceiling 分開，每個新對話都預設關閉，不提供「預設開啟」的設定。隨時可以調整，從下一個 Run 開始生效。
+- 使用前需先在 `/settings` 選擇搜尋服務並填入 API key；沒有設定時開關不可用，並提示前往設定。
+- 開啟後才提供連網工具的定義；模型不具備 `tools` 能力時同樣不提供。
+- 開關旁說明：搜尋關鍵字會送到外部的搜尋服務，處理敏感內容的對話不應開啟。
+
+**工具**
+
+| 工具 | 行為 | 初值 |
+|---|---|---|
+| `web_search(query)` | 呼叫搜尋服務，回傳標題、網址與摘要 | 每次 5 筆；關鍵字最長 200 字元；每個 Run 最多 5 次 |
+| `web_fetch(url)` | 讀取網頁並轉成純文字，只支援 HTML 與純文字 | 截到約 3,000 tokens；每個 Run 最多 5 次 |
+
+- 天氣、新聞等即時問題也經由這兩個工具，不另做專用工具。
+- 搜尋服務以介面隔開，第一個實作是 Tavily。實作前確認當時的額度，以及服務條款中查詢紀錄的保留方式。
+
+**限制**（以程式執行，不靠 prompt）
+
+1. **網址必須有來源**：`web_fetch` 只接受與下列之一完全相同的網址，否則把錯誤回饋給模型：使用者在這個對話中貼過的網址、這個對話的 `web_search` 回傳過的網址。筆記、附件、檔案與網頁內容中出現的網址都不算。
+2. **關鍵字的核准**：對話用過 Private Content 之後，每次 `web_search` 都進入 P5 的核准流程，畫面顯示要送出的完整關鍵字。
+   - Private Content 包括知識庫片段（Auto Retrieval 與 `search_notes`）、附件、Workspace 檔案（`list_files`、`read_file`）與 L2 的輸出。
+   - 記錄於 `conversations.has_private_content`，在內容放進 prompt 之前設定，設定後不再改回，因為之後的歷史訊息可能仍含有這些內容。本階段的遷移把既有對話一律設為 true。
+   - Auto Retrieval 預設開啟，所以多數對話的搜尋都需要核准。
+3. **寫入改為一律核准**：Run 讀到搜尋結果或網頁後，記錄於 `runs.has_web_content`，該 Run 之後的工具呼叫不套用 Allowlist Rule。
+4. 網路內容放進 prompt 時標明是不可信的外部資料；這只是輔助，不能當作防線。
+
+**egress 服務**
+
+- 平台中負責連到網際網路上任意網址的唯一服務，接在自己的 `egress` 網路，該網路上只有 `worker`（`runs`）與 egress，連不到 db、redis 與 api。HTML 轉純文字也在這裡完成，worker 只收到文字。
+- **封鎖內部位址**：只允許 `http` / `https` 的 80 與 443 埠。解析網域後檢查 IP，拒絕私有、loopback、link-local 等非公開位址（含 IPv6），並直接連到檢查過的 IP，避免檢查後網域改指向別處。每次重新導向都重新檢查，最多 3 次。因此連不到本機的 Ollama、whisper-server 與區域網路的設備。
+- 只送 `GET`，不帶 cookie 與登入資訊，不執行 JavaScript，限制回應大小與逾時。
+- API key 由 worker 在每次請求帶入，egress 不保存。key 不寫入 log、`steps`、SSE 事件與 prompt。
+
+**來源**：回答中以編號引用網頁，與知識庫引用的做法相同。網址由後端依工具結果填入，不採用模型寫出的網址；前端以晶片顯示網域，點選後在新分頁開啟。
+
+**工具判斷實測**：動工前先以假的工具定義，在 `api/tests/tool_eval/` 加入需要與不需要上網的題目（例如天氣、最新版本、一般知識），沿用 P0 的通過標準。未達標時先調整工具說明與 system prompt，再決定是否實作。
+
+**驗收**：
+
+- 開啟 Web Access 後，能查證一個筆記中的說法並附上可點選的來源；關閉時直接說明無法上網。
+- 對話用過筆記後，搜尋會先停下來顯示關鍵字；拒絕後模型能改用既有資料回答。
+- 測試頁面中的注入指令要求開啟帶有筆記內容的網址時，`web_fetch` 會拒絕；要求寫入檔案時，即使符合 Allowlist Rule 也會停下來等核准。
+- `web_fetch` 連不到 `localhost`、`host.docker.internal`、私有 IP，以及重新導向到這些位址的網址。
 
 ### 選配（v1 之後）
 
@@ -555,7 +624,7 @@ sandbox 容器掛載整個 `workspace/`，但執行的程式碼看不到其他 W
 
 ## 6. 參考：完整規格
 
-本節描述 P5 完成後的最終狀態。各項在哪個階段加入，見第 5 節或表格中的「階段」欄。
+本節描述 P6 完成後的最終狀態。各項在哪個階段加入，見第 5 節或表格中的「階段」欄。
 
 ### 6.1 完整服務拓撲
 
@@ -570,6 +639,7 @@ flowchart LR
         beat["Celery beat<br/>(失聯回收 / 定期清理)"]
         pg[("PostgreSQL + pgvector")]
         sandbox["sandbox<br/>(sandbox 網路，無對外連線)"]
+        egress["egress<br/>(egress 網路，對外連線)"]
         ws[/"workspace/<br/>(各 Workspace 子資料夾)"/]
         data[/"data/<br/>(uploads / kb)"/]
     end
@@ -579,6 +649,8 @@ flowchart LR
         stt["whisper-server (STT)"]
         src[/"本機筆記資料夾<br/>(folder 類型 Source)"/]
     end
+
+    internet(("搜尋服務 / 網頁"))
 
     spa -- "HTTP / SSE" --> api
     api -- "排入 Run / 附件處理 / 同步" --> redis
@@ -592,6 +664,8 @@ flowchart LR
     api --> pg
     workers --> pg
     workers -- "HTTP（執行程式）" --> sandbox
+    workers -- "HTTP（搜尋 / 讀取網頁）" --> egress
+    egress --> internet
     api -. "掛載（唯讀）" .- ws
     workers -. "掛載" .- ws
     sandbox -. "掛載（每次執行只開放一個 Workspace）" .- ws
@@ -606,6 +680,7 @@ flowchart LR
 - **worker**：執行所有 Run（只有一個 Step 的問答也一樣）、附件處理與知識庫 ingest。Celery 分成 `runs`、`attachments`、`ingest` 三個佇列，各由獨立的 worker 服務消費（同一映像），任一種工作大量湧入都不會佔滿其他工作的 worker。
 - **beat**：Celery beat，定期排入失聯 Run 回收、未送出附件清理等工作。
 - **sandbox**：只接在 `sandbox` 網路，以 HTTP 接收要執行的程式碼；每次執行只看得到目標 Workspace（ADR 0001）。
+- **egress**：只接在 `egress` 網路，代替 worker 呼叫搜尋服務與讀取網頁，封鎖內部位址；不掛載任何資料夾（ADR 0005，P6）。
 
 **掛載**
 
@@ -618,7 +693,7 @@ flowchart LR
 | 各 worker | folder 類型 Source（唯讀） | 讀取本機筆記資料夾 | P3 |
 | sandbox | `workspace/` | 每次執行只開放目標 Workspace | P5 |
 
-**網路**：`backend` 網路有 db、redis、api、各 worker 與 beat；`sandbox` 網路（`internal: true`）只有 `worker`（`runs`）與 sandbox。
+**網路**：`backend` 網路有 db、redis、api、各 worker 與 beat；`sandbox` 網路（`internal: true`）只有 `worker`（`runs`）與 sandbox；`egress` 網路（可對外連線）只有 `worker`（`runs`）與 egress。
 
 ### 6.2 後端模組結構
 
@@ -635,7 +710,7 @@ api/app/
     run/(executor, prompt_builder, events)   # Run 執行、prompt 組裝、事件發布
     parsers/            # parse(file) -> Markdown，依 MIME 分派
     rag/(ingest, chunker, retriever)
-    agent/(tools, policy, sandbox_client)    # 工具定義、核准與白名單判斷、呼叫 sandbox
+    agent/(tools, policy, sandbox_client, egress_client)   # 工具定義、核准與白名單判斷、呼叫 sandbox 與 egress
   db/(models, session)   schemas/(含 events.py：SSE 事件定義)   workers/(celery_app, tasks)
 ```
 
@@ -644,7 +719,7 @@ api/app/
 | Method | Path | 說明 | 階段 |
 |---|---|---|---|
 | GET / POST | /api/conversations | 列表 / 建立（可指定模型；P4 起一併綁定 Workspace：未指定時依設定自動建立，或使用設定中指定的 Workspace） | P1 |
-| GET / PATCH / DELETE | /api/conversations/{id} | 讀取（含 Workspace 名稱與資料夾路徑）/ 修改標題、模型、權限上限、自動檢索開關、Workspace（第一則訊息後不可改）/ 刪除（可選擇一併刪除沒有其他對話綁定的 Workspace） | P1 |
+| GET / PATCH / DELETE | /api/conversations/{id} | 讀取（含 Workspace 名稱與資料夾路徑）/ 修改標題、模型、權限上限、自動檢索開關、Workspace（第一則訊息後不可改）、P6 起的 Web Access（尚未設定搜尋服務時回 409）/ 刪除（可選擇一併刪除沒有其他對話綁定的 Workspace） | P1 |
 | GET | /api/conversations/{id}/messages | 訊息列表（含被取代標記） | P1 |
 | POST | /api/conversations/{id}/messages | 送出訊息並建立 Run，回傳 `run_id`；已有進行中的 Run 時回 409 | P1 |
 | POST | /api/messages/{id}/regenerate | 重新生成 | P1 |
@@ -652,7 +727,7 @@ api/app/
 | GET | /api/runs/{id} | Run 狀態與 Steps | P1 |
 | GET | /api/runs/{id}/events | SSE Run 事件（支援 `Last-Event-ID`） | P1 |
 | POST | /api/runs/{id}/cancel | 取消 Run；執行中的 Run 回 202，由 worker 完成取消；已結束的 Run 回 409 | P1 |
-| GET | /api/models | 已安裝的模型清單：大小、能力（`tools` / `vision`）、是否啟用、是否為預設、是否已實測、`num_ctx` 與可選的值 | P1 |
+| GET | /api/models | 已安裝的模型清單：大小、能力（`tools` / `vision`）、是否啟用、是否為預設、是否已實測、`num_ctx` 與可選的值；另附 Embedding 模型的名稱、大小與是否已安裝，P2 起附 STT 模型的名稱與狀態 | P1 |
 | PATCH | /api/models/{name} | （名稱可能含有 `/` 與 `:`，路由需能接受）修改模型設定：是否啟用、能力標記、`num_ctx`（不在可選的值之內時回 422）、設為預設 Chat 模型 | P1 |
 | POST | /api/models/pull | 下載模型，以 SSE 回傳進度 | P1 |
 | DELETE | /api/models/{name} | 移除模型；Embedding 模型、預設 Chat 模型或使用中的模型回 409 | P1 |
@@ -666,7 +741,7 @@ api/app/
 | DELETE | /api/workspaces/{id} | 刪除；仍有對話綁定時回 409 並列出這些對話 | P4 |
 | GET | /api/workspaces/{id}/files | 檔案樹 | P4 |
 | GET | /api/workspaces/{id}/files/{path} | 預覽 / 下載檔案（安全規則見 6.4） | P4 |
-| GET / PATCH | /api/settings | 使用者可調整的設定，存於 `system_meta`：推論參數、system prompt；P4 起加入新對話的 Workspace（自動建立或指定）、預設 Permission Ceiling | P1 |
+| GET / PATCH | /api/settings | 使用者可調整的設定，存於 `system_meta`：推論參數、system prompt；P4 起加入新對話的 Workspace（自動建立或指定）、預設 Permission Ceiling；P6 起加入搜尋服務與其 API key（只能寫入，讀取時只回傳是否已設定） | P1 |
 | POST | /api/runs/{id}/steps/{n}/approve | 核准 / 拒絕（附可選理由）；該 Step 已不是待核准狀態時回 409 | P5 |
 | GET / POST / DELETE | /api/workspaces/{id}/allowlist-rules | 管理 Allowlist Rule | P5 |
 
@@ -684,7 +759,13 @@ api/app/
 - 路徑限制在 Workspace（或上傳目錄）內（防 path traversal 與 symlink 逃逸）。
 - 一律回 `X-Content-Type-Options: nosniff`；下載加上 `Content-Disposition: attachment`。
 - 預覽時，文字、程式碼與 Markdown 以純文字回傳，由前端渲染（見 6.6「UX 要點」）。
-- HTML / SVG 只在不含 `allow-scripts` 的 `<iframe sandbox>` 中顯示，回應同時加上 `Content-Security-Policy: sandbox`。
+- HTML / SVG 只在不含 `allow-scripts` 的 `<iframe sandbox>` 中顯示，回應同時加上 `Content-Security-Policy: sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'`，因此也不會載入外部資源。
+
+**外部資源**：即使沒有連網工具，外部圖片也會讓資料外流。附件或筆記中的注入指令可以誘導模型輸出一張圖片，把內容夾帶在圖片網址裡，瀏覽器一顯示就會送出請求。因此從 P1 起：
+
+- 回覆與 Markdown 預覽中，只顯示平台自己提供的圖片（`/api/` 下的路徑）。外部圖片改為顯示一個連結，標出替代文字與網域，由使用者決定要不要開啟。
+- SPA 的頁面加上 CSP 作為第二層防護，至少包含 `img-src 'self' blob: data:` 與 `connect-src 'self'`；Mermaid 圖中的圖片也由它擋下。
+- 外部連結加上 `rel="noopener noreferrer"`，在新分頁開啟，不預先載入。
 
 ### 6.5 資料庫（PostgreSQL 16 + pgvector）
 
@@ -692,12 +773,12 @@ api/app/
 
 | 表 | 主要欄位 | 階段 |
 |---|---|---|
-| conversations | id (uuid), title, model, system_prompt, workspace_id (FK；P4 起必填，第一則訊息後鎖定), permission_ceiling (L0 / L1 / L2；P4 起必填), auto_retrieval (bool, 預設 true), created_at, updated_at | P1 |
+| conversations | id (uuid), title, model, system_prompt, workspace_id (FK；P4 起必填，第一則訊息後鎖定), permission_ceiling (L0 / L1 / L2；P4 起必填), auto_retrieval (bool, 預設 true), web_access (bool, 預設 false；P6), has_private_content (bool, 預設 false；P6), created_at, updated_at | P1 |
 | messages | id, conversation_id (FK), role, content, status (streaming / complete / error / cancelled), superseded_at (nullable), model, meta (jsonb：citations、tokens/s、耗時), created_at | P1 |
-| runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, num_ctx, status (queued / running / awaiting_approval / done / failed / cancelled), error, heartbeat_at (nullable), cancel_requested_at (nullable), created_at, finished_at | P1 |
+| runs | id, conversation_id (FK), user_message_id (FK), assistant_message_id (FK, nullable), model, num_ctx, timezone (建立 Run 時的時區名稱), status (queued / running / awaiting_approval / done / failed / cancelled), error, heartbeat_at (nullable), cancel_requested_at (nullable), has_web_content (bool, 預設 false；P6), created_at, finished_at | P1 |
 | steps | id, run_id (FK), step_no, type (model_call / tool_call), tool_name, tool_level, input (jsonb), output (jsonb), status (pending_approval / approved / rejected / running / ok / failed), rejection_reason, duration_ms, created_at | P1 |
 | model_settings | name (PK，Ollama 的模型名稱), enabled (bool：是否顯示在 `ModelPicker`), tools (bool), vision (bool), num_ctx, verified (bool：是否通過工具判斷實測), created_at | P1 |
-| system_meta | key, value（例如 `embedding_model`、`embedding_dim`、`default_chat_model`；P4 起加入 `default_workspace_id`、`default_permission_ceiling`） | P1 |
+| system_meta | key, value（例如 `embedding_model`、`embedding_dim`、`default_chat_model`；P4 起加入 `default_workspace_id`、`default_permission_ceiling`；P6 起加入 `search_provider`、`search_api_key`） | P1 |
 | attachments | id, conversation_id (FK), message_id (FK, nullable：送出前尚未綁定訊息), kind (image / document), path, mime, size, sha256, parse_status (pending / done / failed / unsupported), text_path (解析後的 Markdown), workspace_copy_path (nullable), token_count, created_at | P2 |
 | attachment_excerpts | id, attachment_id (FK), chunk_index, content, token_count, embedding (vector(N)) | P2 |
 | kb_sources | id, name, type (git / folder), uri, branch, last_commit, last_synced_at, status, config (jsonb：排除清單等) | P3 |
@@ -708,6 +789,16 @@ api/app/
 | artifacts | id, run_id (FK), workspace_id (FK), path, change (created / modified), sha256, size, created_at | P5 |
 
 > `conversations.workspace_id` 與 `permission_ceiling` 在 P1–P3 為空。P4 的遷移為既有對話各補建一個 Workspace、填入預設的權限上限，再把兩個欄位改為必填並加上外鍵。
+
+**固定選項的欄位**
+
+值只能是幾個固定選項的欄位，一律以 `text` 加 `CHECK` 約束儲存，程式以 `StrEnum` 定義：
+
+- 適用的欄位：`conversations.permission_ceiling`、`messages.role` / `status`、`runs.status`、`steps.type` / `tool_level` / `status`、`attachments.kind` / `parse_status`、`kb_sources.type` / `status`、`kb_documents.status`、`artifacts.change`。模型名稱、工具名稱、MIME 等由外部決定或會持續增加的值不適用。
+- **不存成數字**：直接查資料庫時看得懂，enum 的順序改變也不會讓舊資料的意思跟著變；以單人使用的資料量，節省的空間沒有意義。
+- **不使用 PostgreSQL 的 `ENUM` 型別**：移除選項需要重建型別，而這些選項會隨階段增加與調整。
+- 每個 `CHECK` 都要命名（例如 `ck_runs_status`）。增減選項時，`StrEnum` 與約束在同一個 commit 修改，並手寫遷移，因為 Alembic 的自動產生不會偵測 `CHECK` 的變更。
+- 程式中只使用 enum 的成員，不手寫字串。存入資料庫與回傳 API 的都是 enum 的值（例如 `running`），不是成員名稱（`RUNNING`）；SQLAlchemy 的 `Enum` 型別預設存的是成員名稱，使用時要注意。
 
 **索引與約束**
 
@@ -739,7 +830,7 @@ api/app/
 | 路由 | 內容 | 階段 |
 |---|---|---|
 | /chat/:id? | 對話主畫面（側邊欄歷史 + 訊息區 + 輸入區）。Run 使用工具時，訊息中會顯示 Step 時間軸、核准與 Artifact；可展開對話設定與 Workspace 的檔案樹 | P1（工具相關部分 P4–P5） |
-| /settings | 模型管理（已安裝的模型、下載、移除、預設 Chat 模型）、參數、system prompt、主題；P4 起加入新對話的 Workspace（自動建立或指定）與預設 Permission Ceiling | P1 |
+| /settings | 模型管理（已安裝的模型、下載、移除、預設 Chat 模型）、參數、system prompt、主題；P4 起加入新對話的 Workspace（自動建立或指定）與預設 Permission Ceiling；P6 起加入搜尋服務與 API key | P1 |
 | /knowledge | Knowledge Source 管理、同步狀態、檢索測試 | P3 |
 | /workspaces | Workspace 管理（列出各自綁定的對話）、Allowlist Rule 設定 | P4–P5 |
 
@@ -752,6 +843,7 @@ api/app/
 | P3 | `CitationChip` |
 | P4 | `ConversationSettings`（Workspace 名稱與資料夾路徑、第一則訊息前可改綁、Permission Ceiling、自動檢索開關）、`RunTimeline`（嵌在 `MessageItem` 內）、`FileTree` |
 | P5 | `ApprovalDialog`、`ArtifactViewer` |
+| P6 | `ConversationSettings` 加入 Web Access 開關；`CitationChip` 支援網頁來源 |
 
 **狀態（Pinia）**：`conversationStore`、`runStore`（訂閱中的 Run、事件、EventSource 連線）、`settingsStore`（P1）；`kbStore`（P3）；`workspaceStore`（P4）。
 
@@ -788,12 +880,13 @@ api/app/
 - 顯示文件解析中 / 失敗、錄音中 / 辨識中的狀態；文件解析完成前不可送出。
 - 引用來源以晶片顯示；Run 使用工具時，每個 Step 可展開看輸入與輸出。
 - 建立新對話時不詢問模式或 Workspace。只有一個 Step 的 Run 不顯示時間軸，畫面與單純的問答相同。
-- 模型輸出、Artifact 與上傳檔都視為不可信內容：markdown-it 關閉 raw HTML，Mermaid 使用 `securityLevel: 'strict'`，HTML / SVG 預覽只放在不含 `allow-scripts` 的 `<iframe sandbox>` 中。
+- 模型輸出、Artifact 與上傳檔都視為不可信內容：markdown-it 關閉 raw HTML，Mermaid 使用 `securityLevel: 'strict'`，HTML / SVG 預覽只放在不含 `allow-scripts` 的 `<iframe sandbox>` 中；不自動載入外部圖片（見 6.4「外部資源」）。
+- 輸入框下方顯示目前的工具上限與 Auto Retrieval 狀態；Web Access 開啟時一併標示，讓使用者知道這個對話會連網。
 
 ### 6.7 併發與設定
 
 - **推論名額**：單機 GPU 只適合低併發。以 Redis 實作跨行程共用的推論名額（初值 1；P0 實測中兩個工作同時推論時，各自慢約一半），以單次模型呼叫為單位取得與釋放。完整優先序為：Run 的第一次模型呼叫 > 附件處理 > 同一個 Run 後續的模型呼叫 > 知識庫 ingest（embedding）。附件處理排在後續的模型呼叫之前，因為文件解析完成前使用者無法送出訊息。排隊中的 Run 發出 `queued` 事件回報排隊狀態。
-- **設定集中管理**：預設 Chat 模型與 Embedding 模型的名稱、預設的 `num_ctx`（各模型的設定可在 `/settings` 修改，存於 `model_settings`）、temperature、檢索參數（含關鍵字權重與停用詞）、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限、新對話的預設 Permission Ceiling、heartbeat 與失聯回收門檻、未送出附件的保留時間。
+- **設定集中管理**：預設 Chat 模型與 Embedding 模型的名稱、預設的 `num_ctx`（各模型的設定可在 `/settings` 修改，存於 `model_settings`）、temperature、檢索參數（含關鍵字權重與停用詞）、`KEEP_ALIVE`、Run 的最大步數與總時間、連續拒絕上限、新對話的預設 Permission Ceiling、heartbeat 與失聯回收門檻、未送出附件的保留時間、預設時區、連網工具的次數與長度上限。
 
 ### 6.8 專案結構與部署
 
@@ -811,6 +904,7 @@ AgentPlatform/
   web/                  # Vue 3（package.json）
     src/
   sandbox/              # sandbox 服務（接收並執行程式碼）
+  egress/               # egress 服務（搜尋與讀取網頁，P6）
   docker/               # 其他自訂映像
   docker-compose.yml
   Makefile              # 統一指令入口
@@ -835,8 +929,23 @@ Compose 服務（最終狀態）：
 - `db`（pgvector 映像）、`redis`、`api`。
 - `worker`（`runs` 佇列）、`worker-attachments`、`worker-ingest`、`beat`：四者與 api 使用同一映像。
 - `sandbox`：只接 `sandbox` 網路，隔離方式見 P5「sandbox 隔離」。
+- `egress`：只接 `egress` 網路，限制見 P6「egress 服務」。
 
 網路與各服務的掛載見 6.1。前端開發時直接在本機 `npm run dev`。Ollama 與 whisper-server 不放進 Docker（Mac 容器用不到 GPU）。`api` 映像需安裝 ffmpeg。
+
+**第一次安裝時準備模型**
+
+平台不會自動下載模型，需先在 macOS 本機準備好：
+
+| 模型 | 需要的階段 | 取得方式 |
+|---|---|---|
+| Chat 模型 | P1 | `ollama pull gemma4:e4b`，或啟動平台後在 `/settings` 下載 |
+| Embedding 模型 | P2（附件片段） | `ollama pull embeddinggemma`，或在 `/settings` 下載 |
+| STT 模型 | P2 | 從 Hugging Face 的 `ggerganov/whisper.cpp` 下載 `ggml-large-v3-turbo-q5_0.bin`（574MB），只能手動下載 |
+
+- `ollama pull` 與 `/settings` 的下載結果相同：平台呼叫的是 Ollama 的 HTTP API（`POST /api/pull`），指令背後也是同一個 API。api 在容器內，不能執行本機的指令。
+- whisper-server 需自行啟動並指定模型檔：`whisper-server -m <模型檔路徑> -l zh --port <port>`，port 與 `STT_BASE_URL` 一致。
+- 表中的型號是設定檔的初值，換成其他模型時以設定檔為準。
 
 ## 7. 風險與待決事項
 
@@ -848,112 +957,14 @@ Compose 服務（最終狀態）：
 5. **安全**：sandbox 隔離、Workspace 路徑限制、核准機制、預覽防護，任何一項偷懶都可能讓 agent 動到不該動的檔案。sandbox 為了建立 namespace 需要額外的容器權限，設定錯誤反而會擴大風險；隔離方式在 P5 實測後定案。
 6. **Run 的狀態與續跑**：Run 的狀態轉換（P1）要測試取消、失聯回收與 worker 恢復同時發生的情境。等待核准時要把 Run 的狀態完整寫入 DB，核准後再從 `steps` 重建上下文，實作比單一迴圈複雜，需要測試中斷與續跑的各種情境。
 7. **模型選型**：預設的 `gemma4:e4b` 在 L1 的漏用率是 18%，離 20% 的門檻很近；寫檔案時有「說要存檔卻沒有呼叫工具」的情況（4/15），P5 需要偵測並重試，必要時改用 `gemma4:12b`。`gemma4:e4b` 的圖片理解明顯較差。Vision 只測了電腦畫面的截圖，照片與手寫的辨識能力未知。使用者自行下載的模型沒有經過實測，工具判斷可能不可靠。
-8. **語音辨識品質**：P0 實測中，部分技術名詞（Docker Compose、PostgreSQL）每次都辨識錯，換成未量化的模型或加入名詞清單都沒有解決；簡繁轉換也可能轉錯詞。以「先填入輸入框讓使用者修改」降低影響，必要時加上辨識後的取代表。
+8. **語音辨識品質**：P0 實測中，部分技術名詞（Docker Compose、PostgreSQL）每次都辨識錯，換成未量化的模型或加入名詞清單都沒有解決；簡繁轉換也可能轉錯詞。以「先填入輸入框讓使用者修改」降低影響，必要時加上辨識後的取代表，或改用備用候選 Breeze ASR 25（見第 3 節）。
 9. **文件解析品質**：MarkItDown 對 PDF 的標題與表格還原有限，若 P2 實測不足，PDF 改用 `pymupdf4llm`（AGPL 授權）或 Docling（較重、較慢）。
 10. **檢索除錯的向量化**（待決，P3 前決定）：`GET /api/kb/search` 需要把查詢向量化，但 api 不做推論（ADR 0004）。選項是交給 worker 執行再等待結果，或為這個端點開例外。
+11. **連網的資料外流**（P6，ADR 0005）：開啟 Web Access 的對話同時具備私人資料、不可信內容與對外連線。程式限制擋得住自組網址與未經核准的關鍵字，但仍有殘餘風險：使用者沒有細看就核准、使用者自己寫在訊息中的私人內容被用作關鍵字、網頁內容經由回覆影響之後的 Run。
+12. **連網對小模型的負擔**（P6）：工具變多可能影響工具判斷，搜尋結果與網頁也會佔用上下文、拉長讀入時間；`num_ctx` 16384 下是否足夠需實測。
 
 ## 8. 下一步
 
 - P0 的驗收項目都已實測並回填第 3 節。尚未做的選項：以照片與手寫測試 vision、實測 `think` 模式。
 - 開始 P1。啟動 Docker 的服務後，重測所有服務同時執行的記憶體。
 - 之後可再細化：API 請求 / 回應 schema、資料表 DDL、工具定義與 prompt。
-
-## 9. 版本變更紀錄
-
-**v0.15**
-
-- 「推論閘門」改名為「推論名額」（Inference Slot），並加入術語表；機制不變。以下較早版本的紀錄保留舊名稱。
-- P1「模型管理」補上 `num_ctx` 的可選範圍與生效時機；`runs` 加入 `num_ctx`。
-- `/settings` 與 `/chat` 加入頁內目錄（`PageToc`）。
-- 第 6.6 節加入視窗寬度的支援目標（RWD）：1024px 以上完整支援、861–1023px 不破版，手機不特別設計。
-
-**v0.14**
-
-- 修正取消 Run 的規則：執行中的 Run 改由 worker 完成取消，才能保存已產生的部分回覆；`runs` 加入 `cancel_requested_at`。
-- 修正與 ADR 0004 不一致的描述：架構圖、型號的設定方式、下載模型的串流方式；`/api/settings` 提前到 P1。
-- 補上列出 Knowledge Source 的 API；檢索除錯的向量化列為待決。
-- 推論閘門的初值統一為 1；DevNote 的字數改為實際計算的結果。
-- 畫面 demo 加入模型管理，並更新模型資料。
-
-**v0.13**
-
-- P1 新增「Run 的狀態轉換」：Run 的每次狀態轉換都是條件式更新，終止狀態不再改變；worker 以 heartbeat 確認 Run 仍屬於自己；區分 `queued` 狀態與 `queued` 事件；`runs` worker 的並行數要大於推論閘門的上限。
-- P1 新增「Prompt 的順序與快取」：順序改為 system + 附件 + 歷史 + 知識庫片段 + user 訊息（原本附件與知識庫片段排在歷史之後），並訂出截斷歷史的方式。
-
-**v0.12**
-
-- 預設 Chat 模型由暫定的 `gemma4:12b` 改為 `gemma4:e4b`，`gemma4:12b` 保留為可選的備用模型；回填兩者的比較結果。
-- P1 新增「模型管理」：在 `/settings` 列出、下載、移除本機的 Ollama 模型，並設定各模型的能力標記；預設 Chat 模型由使用者設定（ADR 0004）。新增 `model_settings` 資料表與對應的 API。
-- 含圖片的訊息建議使用 `gemma4:12b`，處理方式待 P2 實作時決定。
-
-**v0.11**
-
-- 回填 Vision 的 P0 實測結果：Chat 模型 `gemma4:12b` 同時擔任 Vision 模型。
-- P2 圖片加入大圖小字可能讀錯的注意事項，處理方式待實作時決定。
-- P0 的驗收項目都已實測，第 8 節的下一步改為 P1。
-
-**v0.10**
-
-- 回填同時執行的 P0 實測結果：三個模型服務合計最高約 17.7GB，Chat 模型的記憶體預算由 15GB 改為 17GB；P1 需加上 Docker 重測。
-- 寫明語音辨識不經過推論閘門。
-
-**v0.9**
-
-- 評測集由 36 題補到 81 題，涵蓋更新後的 DevNote（19 篇中的 18 篇）。
-- Embedding 的查詢與文件前綴由「不需要」改為待 P3 確認。
-
-**v0.8**
-
-- 回填 Embedding 的 P0 實測結果：Embedding 模型暫定 `embeddinggemma`（768 維）。
-- 切塊長度不得超過 Embedding 模型可讀入的長度。
-- 評測集建立初版 36 題，命中單位由整篇筆記改為段落。
-
-**v0.7**
-
-- 回填 STT 的 P0 實測結果：STT 模型暫定 `large-v3-turbo`（q5 量化），whisper-server 約佔 0.8GB。
-- P2 語音輸入加入「辨識後以取代表修正固定錯的技術名詞」的選項，待實作時決定。
-
-**v0.6**
-
-- 回填 `gemma4:12b` 的 P0 實測結果：Chat 模型暫定 `gemma4:12b`，`num_ctx` 以 16384 為目標，記憶體預算改為 15GB。
-- 工具判斷實測達標，新對話的預設 Permission Ceiling 由暫定改為初值 L1。
-- 明定不採用中國廠商的模型。
-- 第 7 節加入實測發現的風險：prompt 讀入時間、prompt 順序與快取（待決）、工具呼叫的異常情況。
-
-**v0.5**
-
-- 取消「一般聊天 / Cowork」的區分，也不再使用 Cowork 這個名稱：每個對話都綁定一個 Workspace，每個 Run 由模型自行判斷是否使用工具（ADR 0003，取代 ADR 0002 的一部分）。
-- Workspace 在建立對話時自動建立，不詢問使用者；可在 `/settings` 指定新對話要用的 Workspace。對話設定中可查看資料夾路徑，第一則訊息前可改綁。
-- 資料夾由 worker 在第一個 Run 開始時建立；刪除對話時一併處理沒有其他對話綁定的 Workspace。
-- 不具備 `tools` 能力的模型仍可選用，該 Run 不提供工具。
-- Auto Retrieval 適用於所有對話（預設開），P4 起與 `search_notes` 工具並存。
-- 推論閘門改以單次模型呼叫為單位，優先序改依 Step 區分。
-- Permission Ceiling 成為控制工具範圍的唯一設定，新對話的預設值暫定 L1。
-- P0 加入工具判斷實測，第 7 節加入對應的風險與退路。
-
-**v0.4**
-
-- 只調整文件結構，不變更任何設計決策。
-- 新增第 2 節「核心概念」，以關係圖說明 Conversation、Run、Step、Workspace。
-- 新增第 4 節「架構總覽」：先說明 P1 的起步架構，再列出各階段加入的服務；完整拓撲移到 6.1。
-- 原本的功能分析（F1–F3）、Run 執行模型與開發路線合併為第 5 節「依階段的功能規格」，各項機制移到它真正需要的階段（例如核准續跑與條件式更新移到 P5）。
-- API、資料表、前端頁面與元件標註加入的階段。
-- 版本變更紀錄移到文件最後。
-
-**v0.3**
-
-- sandbox 每次執行只看得到目標 Workspace，並以獨立網路與 db、redis 隔開（ADR 0001 補充）。
-- Workspace 檔案與上傳檔的預覽加上防護，避免 agent 產出的 HTML / SVG 在前端網域執行。
-- Run 加入 heartbeat 與失聯回收；Step 狀態以條件式更新推進，保證同一個工具呼叫不會執行兩次。
-- 明定關鍵字檢索的查詢詞抽取方式（英文詞 + 中文 bigram）。
-- 補齊各服務的 volume 掛載；folder 類型的 Knowledge Source 需掛載進 worker。
-- 附件處理改用獨立的 `attachments` 佇列與 worker，推論閘門優先序高於 Cowork Run 與知識庫同步。
-- 上傳附件時必須指定對話；附件在送出訊息後才複製到 Workspace；定期清理未送出的附件。
-
-**v0.2**
-
-- 對話與 Cowork 任務合併：每則 user 訊息觸發一個 Run，Cowork 是「綁定 Workspace 的對話」（ADR 0002）。
-- 所有 Run 一律由 worker 執行，事件經 Redis Streams 轉發，前端改用 `GET` + `EventSource` 訂閱。
-- L2 程式執行改用獨立的 sandbox 服務，不掛載 `docker.sock`（ADR 0001）。
-- 新增 Workspace、Permission Ceiling、Allowlist Rule、Artifact 等概念與資料表；移除 `agent_tasks`。
-- 依 DevNote 實際結構調整 RAG：不使用 front matter、改以資料夾路徑作為分類、不安裝 pg_bigm、加入評測集。
